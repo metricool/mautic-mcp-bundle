@@ -8,7 +8,7 @@ Mautic 7 at `/mcp` (Streamable HTTP). It is built on the official
 
 ## Installation
 
-Requires **Mautic 7.2+** (Composer-based installation) and **PHP 8.4+**:
+Requires **Mautic 7.2+** (Composer-based installation) and **PHP 8.3+**:
 
 ```bash
 composer require kopexa/mautic-mcp-bundle
@@ -65,7 +65,7 @@ Setup, tools and permission model: [docs/mcp.md](https://github.com/kopexa-grc/m
 - `bin/check.sh` checks the package (PHP lint, `composer validate`, version
   consistency). CI runs it on every push and pull request.
 - `tests/functional/run.sh` installs the plugin into a real Mautic 7 and
-  tests it over HTTP; CI runs it on PHP 8.4 and 8.5. The tool tests are
+  tests it over HTTP; CI runs it on PHP 8.3, 8.4 and 8.5. The tool tests are
   split by topic (`lifecycle.sh`: publishing and deleting emails; `core.sh`: drafts, scopes, campaign flows run by
   Mautic's cron, running campaigns and their locks, roles;
   `scenarios.sh`: two realistic campaigns incl. a tracked email open;

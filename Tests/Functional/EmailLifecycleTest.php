@@ -166,10 +166,12 @@ final class EmailLifecycleTest extends FunctionalTestCase
     public function testEmailWithoutDateIsNotShown(): void
     {
         $segmentId = self::createSegment('No start date');
+        $contactId = self::createContact(['email' => 'undated@example.com']);
         $id        = self::createSegmentEmail('No start date', segmentId: $segmentId);
         self::mautic()->execute('UPDATE emails SET is_published = 1, continue_sending = 1 WHERE id = ?', $id);
 
-        self::assertSame([], self::emailIdsForNewMember($segmentId, self::createContact(['email' => 'undated@example.com'])));
+        self::assertSame([], self::emailIdsForNewMember($segmentId, $contactId));
+        self::addToSegment($segmentId, $contactId);
         self::assertSame(0, self::sentCountAfterBroadcast($id));
     }
 

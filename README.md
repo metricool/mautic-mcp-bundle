@@ -62,8 +62,8 @@ of tools this Mautic offers, e.g. `['emails', 'segments']`. The groups are
 `emails`, `segments`, `contacts` (contacts and companies), `campaigns`,
 `points`, `stages` and `projects`. The tools of a group that is not in the
 list do not exist for anybody, whatever their role. Without `contacts`, the
-project tools leave companies out too. An empty list, the default, offers all
-groups.
+project tools leave companies out, and `send_test_email` fills an email only
+with sample data. An empty list, the default, offers all groups.
 
 Setup, tools and permission model: [docs/mcp.md](https://github.com/kopexa-grc/mautic-stack/blob/main/docs/mcp.md).
 

@@ -1,0 +1,192 @@
+<?php
+
+declare(strict_types=1);
+
+namespace MauticPlugin\KopexaMcpBundle\Tests\Functional;
+
+use PHPUnit\Framework\TestCase;
+
+/**
+ * Base of the tests that use the plugin over HTTP in a real Mautic.
+ */
+abstract class FunctionalTestCase extends TestCase
+{
+    protected const READ           = ['mcp:read'];
+    protected const WRITE          = ['mcp:read', 'mcp:write'];
+    protected const CONTACTS_WRITE = ['mcp:read', 'mcp:contacts:write'];
+    protected const CAMPAIGNS_LIVE = ['mcp:read', 'mcp:write', 'mcp:campaigns:live'];
+    protected const EMAILS_LIVE    = ['mcp:read', 'mcp:write', 'mcp:emails:publish', 'mcp:emails:delete'];
+
+    /** Installs Mautic before the first test of the run. */
+    public static function setUpBeforeClass(): void
+    {
+        MauticInstallation::instance();
+    }
+
+    /**
+     * Returns the Mautic under test.
+     *
+     * @return MauticInstallation the running Mautic
+     */
+    protected static function mautic(): MauticInstallation
+    {
+        return MauticInstallation::instance();
+    }
+
+    /**
+     * Returns an MCP client of the administrator.
+     *
+     * @param list<string> $scopes the scopes it has
+     *
+     * @return McpClient the client
+     */
+    protected static function mcp(array $scopes): McpClient
+    {
+        return self::mautic()->mcpClient($scopes);
+    }
+
+    /**
+     * Creates a contact through Mautic's API.
+     *
+     * @param array<string, mixed> $fields its fields
+     *
+     * @return int its ID
+     */
+    protected static function createContact(array $fields): int
+    {
+        return self::mautic()->api('POST', 'contacts/new', $fields)['contact']['id'];
+    }
+
+    /**
+     * Creates a published segment through Mautic's API.
+     *
+     * @param string $name its name
+     *
+     * @return int its ID
+     */
+    protected static function createSegment(string $name): int
+    {
+        return self::mautic()->api('POST', 'segments/new', ['name' => $name, 'isPublished' => 1])['list']['id'];
+    }
+
+    /**
+     * Adds a contact to a segment through Mautic's API.
+     *
+     * @param int $segmentId the segment
+     * @param int $contactId the contact
+     */
+    protected static function addToSegment(int $segmentId, int $contactId): void
+    {
+        self::mautic()->api('POST', sprintf('segments/%d/contact/%d/add', $segmentId, $contactId));
+    }
+
+    /**
+     * Creates an email draft through MCP.
+     *
+     * @param array<string, mixed> $settings the settings that differ from a short template email
+     *
+     * @return int its ID
+     */
+    protected static function createEmailDraft(array $settings): int
+    {
+        return self::mcp(self::WRITE)->data('create_email_draft', $settings + ['subject' => 'x', 'html' => '<p>x</p>', 'topic' => ''])['id'];
+    }
+
+    /**
+     * Publishes an item the way a person does, through Mautic's API.
+     *
+     * @param string $type the type in the API path, such as "emails"
+     * @param int    $id   its ID
+     */
+    protected static function publish(string $type, int $id): void
+    {
+        self::mautic()->api('PATCH', sprintf('%s/%d/edit', $type, $id), ['isPublished' => 1]);
+    }
+
+    /**
+     * Returns an email as Mautic's API shows it.
+     *
+     * @param int $id its ID
+     *
+     * @return array<string, mixed> its settings
+     */
+    protected static function email(int $id): array
+    {
+        return self::mautic()->api('GET', 'emails/'.$id)['email'];
+    }
+
+    /**
+     * Returns a contact as Mautic's API shows it.
+     *
+     * @param int $id its ID
+     *
+     * @return array<string, mixed> its data
+     */
+    protected static function contact(int $id): array
+    {
+        return self::mautic()->api('GET', 'contacts/'.$id)['contact'];
+    }
+
+    /**
+     * Returns the number of contacts Mautic's API finds.
+     *
+     * @param string $search the search text
+     *
+     * @return int the number of contacts
+     */
+    protected static function contactCount(string $search): int
+    {
+        return (int) self::mautic()->api('GET', 'contacts?'.http_build_query(['search' => $search]))['total'];
+    }
+
+    /**
+     * Creates a campaign for a segment through MCP and starts it.
+     *
+     * @param string                     $name      its name
+     * @param int                        $segmentId the segment whose contacts enter it
+     * @param list<array<string, mixed>> $steps     its steps
+     *
+     * @return int its ID
+     */
+    protected static function startCampaign(string $name, int $segmentId, array $steps): int
+    {
+        $id = self::mcp(self::WRITE)->data('create_campaign_draft', ['name' => $name, 'segmentIds' => [$segmentId]])['id'];
+        self::mcp(self::WRITE)->data('set_campaign_steps', ['id' => $id, 'steps' => $steps]);
+        self::publish('campaigns', $id);
+
+        return $id;
+    }
+
+    /**
+     * Runs Mautic's campaign jobs for one campaign.
+     *
+     * @param int $id the campaign
+     *
+     * @return string the output of the job that runs the steps
+     */
+    protected static function runCampaign(int $id): string
+    {
+        self::mautic()->console('mautic:campaigns:update', '-i', (string) $id);
+
+        return self::mautic()->console('mautic:campaigns:trigger', '-i', (string) $id);
+    }
+
+    /**
+     * Turns the steps of get_campaign into the input of set_campaign_steps.
+     *
+     * @param list<array<string, mixed>> $steps the steps with their counters
+     *
+     * @return list<array<string, mixed>> the steps without them
+     */
+    protected static function editableSteps(array $steps): array
+    {
+        return array_map(static function (array $step): array {
+            unset($step['kind'], $step['contacts']);
+            if ([] === ($step['properties'] ?? null)) {
+                $step['properties'] = new \stdClass();
+            }
+
+            return $step;
+        }, $steps);
+    }
+}

@@ -62,14 +62,14 @@ Setup, tools and permission model: [docs/mcp.md](https://github.com/kopexa-grc/m
 
 ## Development
 
-- `bin/check.sh` checks the package (PHP lint, `composer validate`, version
-  consistency). CI runs it on every push and pull request.
-- `tests/functional/run.sh` installs the plugin into a real Mautic 7 and
-  tests it over HTTP; CI runs it on PHP 8.4 and 8.5. The tool tests are
-  split by topic (`lifecycle.sh`: publishing and deleting emails; `core.sh`: drafts, scopes, campaign flows run by
-  Mautic's cron, running campaigns and their locks, roles;
-  `scenarios.sh`: two realistic campaigns incl. a tracked email open;
-  `contacts.sh`, `crm.sh`, `points.sh`, `stages.sh`, `topics.sh`).
+- `Tests/` has the PHPUnit tests, with their own `composer.json`. CI runs them
+  on every pull request.
+  - The suite `package` checks the package: PHP syntax, `composer validate` and
+    the same version everywhere.
+  - The suite `functional` installs a real Mautic 7 and tests the plugin over
+    HTTP, on PHP 8.4 and 8.5. It needs `MAUTIC_DIR` (a Composer-based Mautic 7
+    with this plugin) and an empty MySQL or MariaDB database (`DB_HOST`,
+    `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`).
 - [kopexa-grc/mautic-stack](https://github.com/kopexa-grc/mautic-stack)
   only tests the integration in its image: discovery behind the public
   URL, MCP sessions across replicas, the operator switch via environment,

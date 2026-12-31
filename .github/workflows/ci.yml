@@ -15,14 +15,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: bin/check.sh
-        run: |
-          docker run --rm -v "$PWD:/p" -w /p --entrypoint bash \
-            ghcr.io/kopexa-grc/php-apache:8.4-dev bin/check.sh
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.4'
+          coverage: none
+          tools: composer:v2
+      - name: PHPUnit
+        run: composer install --no-interaction --no-progress --working-dir=Tests
+      - name: Package tests
+        run: Tests/vendor/bin/phpunit --configuration Tests --testsuite package
 
   # A real Mautic 7 (composer create-project) with this plugin installed from
-  # the checkout, MariaDB, PHP's built-in web server; tests/functional/run.sh
-  # exercises the plugin over HTTP. On every PHP version we support.
+  # the checkout, MariaDB, PHP's built-in web server; the functional tests
+  # exercise the plugin over HTTP. On every PHP version we support.
   functional:
     name: functional (PHP ${{ matrix.php }})
     runs-on: ubuntu-24.04
@@ -64,7 +69,9 @@ jobs:
           composer config repositories.bundle "{\"type\": \"path\", \"url\": \"../bundle\", \"options\": {\"symlink\": false, \"versions\": {\"$name\": \"$version\"}}}"
           composer require --no-progress --update-no-dev --ignore-platform-req=ext-imap "$name:$version"
           composer show "$name" | head -3
-      - name: tests/functional/run.sh
+      - name: PHPUnit
+        run: composer install --no-interaction --no-progress --working-dir=bundle/Tests
+      - name: Functional tests
         env:
           MAUTIC_DIR: ${{ github.workspace }}/mautic
           DB_HOST: 127.0.0.1
@@ -72,4 +79,7 @@ jobs:
           DB_NAME: mautic
           DB_USER: root
           DB_PASSWORD: root
-        run: bundle/tests/functional/run.sh
+        run: bundle/Tests/vendor/bin/phpunit --configuration bundle/Tests --testsuite functional
+      - name: Mautic's logs
+        if: failure()
+        run: tail -n 40 mautic/var/logs/*

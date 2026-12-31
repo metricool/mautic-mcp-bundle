@@ -82,4 +82,4 @@ jobs:
         run: bundle/Tests/vendor/bin/phpunit --configuration bundle/Tests --testsuite functional
       - name: Mautic's logs
         if: failure()
-        run: tail -n 40 mautic/var/logs/*
+        run: find mautic/var/logs -type f -not -name .gitkeep -exec tail -n 40 {} +

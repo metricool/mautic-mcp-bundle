@@ -38,7 +38,7 @@ class EmailLifecycleTools
     }
 
     /**
-     * Publish an email (publish: true) or take it back (publish: false). Publishing a SEGMENT email SENDS it: Mautic's broadcast job mails all members of its segments who did not get it yet. A template email is sent by the running campaigns and forms that use it. Call with dryRun first, show the user live_effects (recipients, campaigns) and publish only after they confirm. Needs the scope mcp:emails:publish.
+     * Publish an email (publish: true) or take it back (publish: false). Publishing a SEGMENT email SENDS it: Mautic's broadcast job mails all members of its segments who did not get it yet. People who join after the start date get it only if the email has "Continue sending" on. A template email is sent by the running campaigns and forms that use it. Call with dryRun first, show the user live_effects (recipients, campaigns) and publish only after they confirm. Needs the scope mcp:emails:publish.
      *
      * @param string|null $publishUp Segment emails: start sending at this time (ISO 8601, e.g. 2026-12-01T09:00:00+01:00). Without it, the email keeps its start date, or starts with the next broadcast run if it has none
      *
@@ -156,15 +156,16 @@ class EmailLifecycleTools
         }
         if ('list' === $email->getEmailType()) {
             // Members of its segments who did not get it (as on publish, before the date rules).
-            $pending   = (int) $this->emails->getPendingLeads($email, null, true);
-            $startDate = $start ?? $email->getPublishUp();
+            $pending        = (int) $this->emails->getPendingLeads($email, null, true);
+            $startDate      = $start ?? $email->getPublishUp();
+            $newMembersNote = $email->getContinueSending() ? ', and later to new segment members.' : '. People who join its segments after the start do not get it.';
 
             return [
                 'sends'      => true,
                 'recipients' => $pending,
                 'segments'   => array_map(fn ($s): array => ['id' => (int) $s->getId(), 'name' => (string) $s->getName()], $email->getLists()->toArray()),
                 'when'       => $startDate > new \DateTime() ? $startDate->format(DATE_ATOM) : 'with the next broadcast run (cron)',
-                'note'       => sprintf('Publishing SENDS this email to %d contact(s), except Do-Not-Contact and contacts who switched its topic off, and later to new segment members.', $pending),
+                'note'       => sprintf('Publishing SENDS this email to %d contact(s), except Do-Not-Contact and contacts who switched its topic off%s', $pending, $newMembersNote),
             ];
         }
 

@@ -22,7 +22,7 @@ final class EmailLifecycleTest extends FunctionalTestCase
         parent::setUpBeforeClass();
         self::$segmentId = self::createSegment('Publish test');
         foreach (['publish1@example.com', 'publish2@example.com'] as $address) {
-            self::addToSegment(self::$segmentId, self::createContact(['email' => $address]));
+            self::addMember(self::$segmentId, $address);
         }
     }
 
@@ -178,7 +178,7 @@ final class EmailLifecycleTest extends FunctionalTestCase
     {
         $client    = self::mcp(self::EMAILS_LIVE);
         $segmentId = self::createSegmentWithOldMember('Second start');
-        self::addToSegment($segmentId, self::createContact(['email' => 'joined-now@example.com']));
+        self::addMember($segmentId, 'joined-between-starts@example.com', '2026-07-01 00:00:00');
         $id = self::createSegmentEmail('Second start', segmentId: $segmentId);
 
         self::assertSame(1, self::recipientCount($id, '2026-06-01T09:00:00+02:00'));
@@ -250,10 +250,23 @@ final class EmailLifecycleTest extends FunctionalTestCase
     private static function createSegmentWithOldMember(string $name): int
     {
         $id = self::createSegment($name);
-        self::addToSegment($id, self::createContact(['email' => 'member@example.com']));
-        self::mautic()->execute('UPDATE lead_lists_leads SET date_added = ? WHERE leadlist_id = ?', '2026-01-01 00:00:00', $id);
+        self::addMember($id, 'member@example.com');
 
         return $id;
+    }
+
+    /**
+     * Adds a contact to a segment with a fixed join date.
+     *
+     * @param int    $segmentId the segment
+     * @param string $address   the email address of the contact
+     * @param string $joinedAt  when the contact joined, in UTC
+     */
+    private static function addMember(int $segmentId, string $address, string $joinedAt = '2026-01-01 00:00:00'): void
+    {
+        $contactId = self::createContact(['email' => $address]);
+        self::addToSegment($segmentId, $contactId);
+        self::mautic()->execute('UPDATE lead_lists_leads SET date_added = ? WHERE leadlist_id = ? AND lead_id = ?', $joinedAt, $segmentId, $contactId);
     }
 
     /**

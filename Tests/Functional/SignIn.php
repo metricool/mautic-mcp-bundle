@@ -6,6 +6,7 @@ namespace MauticPlugin\KopexaMcpBundle\Tests\Functional;
 
 use Symfony\Component\BrowserKit\HttpBrowser;
 use Symfony\Component\DomCrawler\Crawler;
+use Symfony\Component\DomCrawler\Form;
 
 /**
  * A person who signs in to Mautic in a browser and lets an MCP client in (OAuth 2.1 with PKCE).
@@ -74,6 +75,16 @@ final class SignIn
     public function page(string $path): Crawler
     {
         return $this->browser->request('GET', $this->mautic->baseUrl.$path);
+    }
+
+    /**
+     * Sends a form of a Mautic page.
+     *
+     * @param Form $form the form, with its new values
+     */
+    public function submit(Form $form): void
+    {
+        $this->browser->submit($form);
     }
 
     /**

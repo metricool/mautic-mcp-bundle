@@ -164,6 +164,39 @@ final class PermissionTest extends FunctionalTestCase
         self::assertSame(['emails' => false, 'segments' => true], $boxes);
     }
 
+    /** Boxes saved on the role page count at the next request of a client, without a new sign-in. */
+    public function testSavedRolePageChangesTheTools(): void
+    {
+        $client = self::mcpWithRole(['stage:stages' => ['full']], self::WRITE);
+        $path   = '/s/roles/edit/'.self::mautic()->value('SELECT MAX(id) FROM roles');
+
+        self::saveToolGroups($path, ['stages']);
+        self::assertSame(['stages'], array_keys(self::toolGroupBoxes($path), true, true));
+        self::assertEqualsCanonicalizing(['list_stages', 'create_stage', 'update_stage'], array_column($client->toolList()['tools'], 'name'));
+        self::assertArrayHasKey('stages', $client->data('list_stages'));
+
+        self::saveToolGroups($path, []);
+        self::assertSame([], array_keys(self::toolGroupBoxes($path), true, true));
+        self::assertSame([], $client->toolList()['tools']);
+        self::assertSame('Your Mautic role does not allow the tools for stages.', $client->error('list_stages'));
+    }
+
+    /**
+     * Saves the page of a role with these groups of tools ticked.
+     *
+     * @param string       $path   the path of the page
+     * @param list<string> $groups the groups to tick, the others are unticked
+     */
+    private static function saveToolGroups(string $path, array $groups): void
+    {
+        $browser = self::signIn();
+        $form    = $browser->page($path)->selectButton('role[buttons][save]')->form();
+        foreach ($form['role[permissions][kopexa_mcp:tools]'] as $checkbox) {
+            in_array($checkbox->availableOptionValues()[0], $groups, true) ? $checkbox->tick() : $checkbox->untick();
+        }
+        $browser->submit($form);
+    }
+
     /**
      * Returns the boxes for the groups of tools on the page of a role.
      *

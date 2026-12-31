@@ -12,8 +12,6 @@ use PHPUnit\Framework\Attributes\TestWith;
  */
 final class EmailLifecycleTest extends FunctionalTestCase
 {
-    private const HTML = '<html><body><p>Hallo</p><a href="{unsubscribe_url}">Abmelden</a></body></html>';
-
     private static int $segmentId;
 
     /** Creates a segment with two contacts. */
@@ -33,7 +31,7 @@ final class EmailLifecycleTest extends FunctionalTestCase
      */
     public function testDryRunPublishesNothing(): int
     {
-        $id     = self::createSegmentEmail('Publish test');
+        $id     = self::createSegmentEmail('Publish test', self::$segmentId);
         $status = self::mcp(self::WRITE)->call('publish_email', ['id' => $id])->status;
         $dry    = self::mcp(self::EMAILS_LIVE)->data('publish_email', ['id' => $id, 'dryRun' => true]);
 
@@ -51,7 +49,7 @@ final class EmailLifecycleTest extends FunctionalTestCase
     /** A segment email without an unsubscribe link is not published. */
     public function testUnsubscribeLinkIsRequired(): void
     {
-        $id = self::createSegmentEmail('No unsubscribe', '<p>x</p>');
+        $id = self::createEmailDraft(['name' => 'No unsubscribe', 'type' => 'segment', 'segmentIds' => [self::$segmentId]]);
 
         self::assertStringStartsWith('The segment email has no unsubscribe link', self::mcp(self::EMAILS_LIVE)->error('publish_email', ['id' => $id]));
         self::assertFalse(self::email($id)['isPublished']);
@@ -67,7 +65,7 @@ final class EmailLifecycleTest extends FunctionalTestCase
     #[Depends('testDryRunPublishesNothing')]
     public function testPublishAtDate(int $id): int
     {
-        $published = self::mcp(self::EMAILS_LIVE)->data('publish_email', ['id' => $id, 'publishUp' => '2030-01-01T09:00:00+01:00']);
+        $published = self::publishEmail(['id' => $id, 'publishUp' => '2030-01-01T09:00:00+01:00']);
 
         self::assertTrue($published['published']);
         self::assertSame('2030-01-01T09:00:00+01:00', $published['live_effects']['when']);
@@ -91,7 +89,7 @@ final class EmailLifecycleTest extends FunctionalTestCase
         self::assertFalse($client->data('publish_email', ['id' => $id, 'publish' => false])['published']);
         self::assertFalse(self::email($id)['isPublished']);
 
-        $again = $client->data('publish_email', ['id' => $id]);
+        $again = self::publishEmail(['id' => $id]);
         self::assertTrue($again['published']);
         self::assertStringStartsWith('2030-01-01', $again['live_effects']['when']);
         self::assertStringStartsWith('2030-01-01', self::email($id)['publishUp']);
@@ -100,8 +98,8 @@ final class EmailLifecycleTest extends FunctionalTestCase
     /** An email without a date goes out with the next broadcast run. */
     public function testPublishWithoutDateSends(): void
     {
-        $id        = self::createSegmentEmail('No date');
-        $published = self::mcp(self::EMAILS_LIVE)->data('publish_email', ['id' => $id]);
+        $id        = self::createSegmentEmail('No date', self::$segmentId);
+        $published = self::publishEmail(['id' => $id]);
 
         self::assertTrue($published['published']);
         self::assertSame('with the next broadcast run (cron)', $published['live_effects']['when']);
@@ -112,7 +110,7 @@ final class EmailLifecycleTest extends FunctionalTestCase
     public function testPublishSendsUnscheduledEmail(): void
     {
         $id = self::mautic()->api('POST', 'emails/new', [
-            'name' => 'Not scheduled', 'subject' => 'x', 'customHtml' => self::HTML, 'emailType' => 'list', 'lists' => [self::$segmentId], 'isPublished' => 1,
+            'name' => 'Not scheduled', 'subject' => 'x', 'customHtml' => '<a href="{unsubscribe_url}">x</a>', 'emailType' => 'list', 'lists' => [self::$segmentId], 'isPublished' => 1,
         ])['email']['id'];
         self::mcp(self::EMAILS_LIVE)->data('publish_email', ['id' => $id, 'publish' => false]);
         self::assertSame(['is_published' => 0, 'publish_up' => null], self::publication($id));
@@ -120,7 +118,7 @@ final class EmailLifecycleTest extends FunctionalTestCase
         self::publish('emails', $id);
         self::assertSame(['is_published' => 1, 'publish_up' => null], self::publication($id));
 
-        self::assertSame('Published.', self::mcp(self::EMAILS_LIVE)->data('publish_email', ['id' => $id])['message']);
+        self::assertSame('Published.', self::publishEmail(['id' => $id])['message']);
         self::assertSame(2, self::sentCountAfterBroadcast($id));
     }
 
@@ -137,10 +135,10 @@ final class EmailLifecycleTest extends FunctionalTestCase
     {
         $segmentId     = self::createSegmentWithOldMember('Later members');
         $lateContactId = self::createContact(['email' => 'late@example.com']);
-        $id            = self::createSegmentEmail('Later members', segmentId: $segmentId);
+        $id            = self::createSegmentEmail('Later members', $segmentId);
         self::mautic()->execute('UPDATE emails SET continue_sending = ? WHERE id = ?', (int) $continueSending, $id);
 
-        $note = self::mcp(self::EMAILS_LIVE)->data('publish_email', ['id' => $id])['live_effects']['note'];
+        $note = self::publishEmail(['id' => $id])['live_effects']['note'];
         self::assertSame(1, self::sentCountAfterBroadcast($id));
         $listedEmailIds = self::emailIdsForNewMember($segmentId, $lateContactId);
         self::addToSegment($segmentId, $lateContactId);
@@ -154,8 +152,8 @@ final class EmailLifecycleTest extends FunctionalTestCase
     public function testMembersBeforeTheStartAreShownTheEmail(): void
     {
         $segmentId = self::createSegment('Scheduled');
-        $id        = self::createSegmentEmail('Scheduled', segmentId: $segmentId);
-        self::mcp(self::EMAILS_LIVE)->data('publish_email', ['id' => $id, 'publishUp' => '2030-01-01T09:00:00+01:00']);
+        $id        = self::createSegmentEmail('Scheduled', $segmentId);
+        self::publishEmail(['id' => $id, 'publishUp' => '2030-01-01T09:00:00+01:00']);
 
         self::assertSame([$id], self::emailIdsForNewMember($segmentId, self::createContact(['email' => 'before@example.com'])));
     }
@@ -165,7 +163,7 @@ final class EmailLifecycleTest extends FunctionalTestCase
     {
         $segmentId = self::createSegment('No start date');
         $contactId = self::createContact(['email' => 'undated@example.com']);
-        $id        = self::createSegmentEmail('No start date', segmentId: $segmentId);
+        $id        = self::createSegmentEmail('No start date', $segmentId);
         self::mautic()->execute('UPDATE emails SET is_published = 1, continue_sending = 1 WHERE id = ?', $id);
 
         self::assertSame([], self::emailIdsForNewMember($segmentId, $contactId));
@@ -176,19 +174,20 @@ final class EmailLifecycleTest extends FunctionalTestCase
     /** The dry run counts the people the email reaches with its new start date, not with the one it had. */
     public function testRecipientsFollowTheNewDate(): void
     {
-        $client    = self::mcp(self::EMAILS_LIVE);
         $segmentId = self::createSegmentWithOldMember('Second start');
         self::addMember($segmentId, 'joined-between-starts@example.com', '2026-07-01 00:00:00');
-        $id = self::createSegmentEmail('Second start', segmentId: $segmentId);
+        $id = self::createSegmentEmail('Second start', $segmentId);
+        self::mautic()->execute('UPDATE emails SET publish_up = ? WHERE id = ?', '2026-06-01 07:00:00', $id);
 
-        self::assertSame(1, self::recipientCount($id, '2026-06-01T09:00:00+02:00'));
-        $client->data('publish_email', ['id' => $id, 'publishUp' => '2026-06-01T09:00:00+02:00']);
+        self::assertSame(1, self::recipientCount($id));
+        self::publishEmail(['id' => $id]);
         self::assertSame(1, self::sentCountAfterBroadcast($id));
         self::assertSame(0, self::recipientCount($id));
 
-        $now = date(DATE_ATOM);
-        self::assertSame(1, self::recipientCount($id, $now));
-        $client->data('publish_email', ['id' => $id, 'publishUp' => $now]);
+        $newStart = date(DATE_ATOM, time() + 5);
+        self::assertSame(1, self::recipientCount($id, $newStart));
+        self::publishEmail(['id' => $id, 'publishUp' => $newStart]);
+        sleep(5);
         self::assertSame(2, self::sentCountAfterBroadcast($id));
     }
 
@@ -197,11 +196,11 @@ final class EmailLifecycleTest extends FunctionalTestCase
     {
         $segmentId = self::createSegmentWithOldMember('Continue sending');
         self::addToSegment($segmentId, self::createContact(['email' => 'joined-later@example.com']));
-        $id = self::createSegmentEmail('Continue sending', segmentId: $segmentId);
-        self::mautic()->execute('UPDATE emails SET continue_sending = 1 WHERE id = ?', $id);
+        $id = self::createSegmentEmail('Continue sending', $segmentId);
+        self::mautic()->execute('UPDATE emails SET continue_sending = 1, publish_up = ? WHERE id = ?', '2026-06-01 07:00:00', $id);
 
-        self::assertSame(2, self::recipientCount($id, '2026-06-01T09:00:00+02:00'));
-        self::mcp(self::EMAILS_LIVE)->data('publish_email', ['id' => $id, 'publishUp' => '2026-06-01T09:00:00+02:00']);
+        self::assertSame(2, self::recipientCount($id));
+        self::publishEmail(['id' => $id]);
         self::assertSame(2, self::sentCountAfterBroadcast($id));
     }
 
@@ -209,7 +208,7 @@ final class EmailLifecycleTest extends FunctionalTestCase
     public function testTemplateEmailGetsNoDate(): void
     {
         $id = self::createEmailDraft(['name' => 'Template']);
-        self::mcp(self::EMAILS_LIVE)->data('publish_email', ['id' => $id]);
+        self::publishEmail(['id' => $id]);
 
         self::assertSame(['is_published' => 1, 'publish_up' => null], self::publication($id));
     }
@@ -230,7 +229,7 @@ final class EmailLifecycleTest extends FunctionalTestCase
     /** A dry run shows what is lost, then the unpublished email is deleted. */
     public function testDelete(): void
     {
-        $id  = self::createSegmentEmail('To delete');
+        $id  = self::createSegmentEmail('To delete', self::$segmentId);
         $dry = self::mcp(self::EMAILS_LIVE)->data('delete_email', ['id' => $id, 'dryRun' => true]);
 
         self::assertTrue($dry['dry_run']);
@@ -280,20 +279,6 @@ final class EmailLifecycleTest extends FunctionalTestCase
     private static function recipientCount(int $id, ?string $publishUp = null): int
     {
         return self::mcp(self::EMAILS_LIVE)->data('publish_email', ['id' => $id, 'publishUp' => $publishUp, 'dryRun' => true])['live_effects']['recipients'];
-    }
-
-    /**
-     * Creates a draft for a segment.
-     *
-     * @param string   $name      its name
-     * @param string   $html      its content
-     * @param int|null $segmentId the segment, or null for the one with two contacts
-     *
-     * @return int its ID
-     */
-    private static function createSegmentEmail(string $name, string $html = self::HTML, ?int $segmentId = null): int
-    {
-        return self::createEmailDraft(['name' => $name, 'html' => $html, 'type' => 'segment', 'segmentIds' => [$segmentId ?? self::$segmentId]]);
     }
 
     /**

@@ -12,7 +12,9 @@ use Symfony\Contracts\HttpClient\ResponseInterface;
  */
 final class McpClient
 {
-    private const PROTOCOL_VERSION = '2025-06-18';
+    private const PROTOCOL_VERSION           = '2025-06-18';
+    private const STATELESS_PROTOCOL_VERSION = '2026-07-28';
+    private const CLIENT_INFO                = ['name' => 'functional', 'version' => '1'];
 
     /** @var array<string, mixed> */
     public readonly array $serverInfo;
@@ -22,19 +24,21 @@ final class McpClient
     /**
      * Opens a session.
      *
-     * @param HttpClientInterface $http        the HTTP client
-     * @param string              $baseUrl     the address of Mautic
-     * @param string              $accessToken the token of the signed-in user
+     * @param HttpClientInterface   $http         the HTTP client
+     * @param string                $baseUrl      the address of Mautic
+     * @param string                $accessToken  the token of the signed-in user
+     * @param array<string, object> $capabilities what the client can do in the session, such as showing forms ("elicitation")
      */
     public function __construct(
         private readonly HttpClientInterface $http,
         private readonly string $baseUrl,
         private readonly string $accessToken,
+        array $capabilities = [],
     ) {
         $response = $this->send('initialize', [
             'protocolVersion' => self::PROTOCOL_VERSION,
-            'capabilities'    => new \stdClass(),
-            'clientInfo'      => ['name' => 'functional', 'version' => '1'],
+            'capabilities'    => (object) $capabilities,
+            'clientInfo'      => self::CLIENT_INFO,
         ]);
         $result             = self::message($response)['result'];
         $this->serverInfo   = $result['serverInfo'];
@@ -76,13 +80,68 @@ final class McpClient
      */
     public function call(string $tool, array $arguments = []): ToolResponse
     {
-        $response = $this->send('tools/call', ['name' => $tool, 'arguments' => (object) $arguments]);
+        return self::toolResponse($this->send('tools/call', ['name' => $tool, 'arguments' => (object) $arguments]));
+    }
 
-        return new ToolResponse(
-            $response->getStatusCode(),
-            $response->getHeaders(false)['www-authenticate'][0] ?? '',
-            self::message($response)
-        );
+    /**
+     * Calls a tool without a session, as a client that shows forms. The server ends the call with its form, and the client
+     * sends the same call again with the answer.
+     *
+     * @param string                              $tool      the name of the tool
+     * @param array<string, mixed>                $arguments its arguments
+     * @param array<string, array<string, mixed>> $answers   the answers to the forms of the call before, by the name of the form
+     *
+     * @return ToolResponse the answer, with the forms the server asks to show
+     */
+    public function callWithForms(string $tool, array $arguments, array $answers = []): ToolResponse
+    {
+        return self::toolResponse($this->http->request('POST', $this->baseUrl.'/mcp', [
+            'headers' => [
+                'Accept'               => 'application/json, text/event-stream',
+                'Authorization'        => 'Bearer '.$this->accessToken,
+                'MCP-Protocol-Version' => self::STATELESS_PROTOCOL_VERSION,
+                'Mcp-Method'           => 'tools/call',
+                'Mcp-Name'             => $tool,
+            ],
+            'json' => ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => [
+                'name'      => $tool,
+                'arguments' => (object) $arguments,
+                '_meta'     => [
+                    'io.modelcontextprotocol/protocolVersion'    => self::STATELESS_PROTOCOL_VERSION,
+                    'io.modelcontextprotocol/clientCapabilities' => ['elicitation' => new \stdClass()],
+                    'io.modelcontextprotocol/clientInfo'         => self::CLIENT_INFO,
+                ],
+            ] + ([] === $answers ? [] : ['inputResponses' => $answers])],
+        ]));
+    }
+
+    /**
+     * Calls a tool in the session and answers its form while the call is open.
+     *
+     * @param string                                              $tool      the name of the tool
+     * @param array<string, mixed>                                $arguments its arguments
+     * @param callable(array<string, mixed>): array<string, mixed> $answer    gets the form and returns the "result" or the "error" to answer with
+     *
+     * @return ToolResponse the answer of the tool
+     */
+    public function callWithOpenForm(string $tool, array $arguments, callable $answer): ToolResponse
+    {
+        $response   = $this->send('tools/call', ['name' => $tool, 'arguments' => (object) $arguments]);
+        $events     = '';
+        $isAnswered = false;
+        foreach ($this->http->stream($response) as $chunk) {
+            $events .= $chunk->getContent();
+            if (!$isAnswered && 1 === preg_match('/^data: (.*"method":"elicitation.*)\n/m', $events, $event)) {
+                $isAnswered = true;
+                $request    = json_decode($event[1], true, 512, JSON_THROW_ON_ERROR);
+                $this->http->request('POST', $this->baseUrl.'/mcp', [
+                    'headers' => $this->headers(),
+                    'json'    => ['jsonrpc' => '2.0', 'id' => $request['id']] + $answer($request['params']),
+                ])->getStatusCode();
+            }
+        }
+
+        return self::toolResponse($response);
     }
 
     /**
@@ -139,6 +198,22 @@ final class McpClient
             'Authorization'        => 'Bearer '.$this->accessToken,
             'MCP-Protocol-Version' => self::PROTOCOL_VERSION,
         ] + (isset($this->sessionId) ? ['Mcp-Session-Id' => $this->sessionId] : []);
+    }
+
+    /**
+     * Returns the answer to a tool call.
+     *
+     * @param ResponseInterface $response the HTTP response
+     *
+     * @return ToolResponse the answer, also when the call is rejected
+     */
+    private static function toolResponse(ResponseInterface $response): ToolResponse
+    {
+        return new ToolResponse(
+            $response->getStatusCode(),
+            $response->getHeaders(false)['www-authenticate'][0] ?? '',
+            self::message($response)
+        );
     }
 
     /**

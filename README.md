@@ -70,6 +70,18 @@ after an update from a version without these boxes. An administrator gets all
 offered groups. For a user without `contacts`, the project tools leave companies
 out, and `send_test_email` fills an email only with sample data.
 
+Before `publish_email` publishes an email, the client shows the user a form with
+the start, the number of people and the segments or campaigns. The user answers
+it, not the model. If the email changes in the meantime, the answer does not
+count and the user gets a new form. Clients that show no forms (MCP elicitation)
+publish nothing, and the user publishes the email in Mautic. Dates are in the
+time zone of the user.
+
+With the parameter `kopexa_mcp_publish_notice_minutes`, e.g. `30`, a segment
+email starts at least that many minutes after it is published, so there is time
+to take it back. The default is `0`, no such limit. A start date in the past is
+always rejected.
+
 Setup, tools and permission model: [docs/mcp.md](https://github.com/kopexa-grc/mautic-stack/blob/main/docs/mcp.md).
 
 

@@ -24,6 +24,22 @@ final class ToolResponse
     }
 
     /**
+     * Returns the forms the server asks to show before it goes on.
+     *
+     * @return array<string, array<string, mixed>> the message and the fields of each form, by the name of the form
+     *
+     * @throws \RuntimeException when the call shows no form
+     */
+    public function forms(): array
+    {
+        if (!isset($this->message['result']['inputRequests'])) {
+            throw new \RuntimeException('The tool call shows no form: '.json_encode($this->message));
+        }
+
+        return array_map(static fn (array $request): array => $request['params'], $this->message['result']['inputRequests']);
+    }
+
+    /**
      * Returns what the tool returned.
      *
      * @return array<string, mixed> the decoded data

@@ -40,7 +40,7 @@ final class ToolResponse
     }
 
     /**
-     * Returns the reason the tool gave for rejecting the call.
+     * Returns the reason the tool, or the server for a tool it does not have, gave for rejecting the call.
      *
      * @return string the message
      *
@@ -48,6 +48,9 @@ final class ToolResponse
      */
     public function error(): string
     {
+        if (isset($this->message['error'])) {
+            return $this->message['error']['message'];
+        }
         if (!($this->message['result']['isError'] ?? false)) {
             throw new \RuntimeException('The tool did not reject the call: '.json_encode($this->message));
         }

@@ -50,5 +50,27 @@ final class ServerTest extends FunctionalTestCase
 
         self::assertGreaterThanOrEqual(60, count($toolList['tools']));
         self::assertArrayNotHasKey('nextCursor', $toolList);
+        self::assertStringNotContainsString('Switched off', self::mcp(self::WRITE)->instructions);
+    }
+
+    /** The tools of a group that is not in the setting are gone for everybody, and the instructions name the group. */
+    public function testToolGroupsCanBeSwitchedOff(): void
+    {
+        self::mautic()->setParameters(['kopexa_mcp_tool_groups' => ['emails', 'segments']]);
+        try {
+            $client = self::mcp(self::WRITE);
+            $tools  = array_column($client->toolList()['tools'], 'name');
+            $error  = $client->error('search_contacts');
+        } finally {
+            self::mautic()->setParameters(['kopexa_mcp_tool_groups' => []]);
+        }
+
+        self::assertEqualsCanonicalizing([
+            'list_emails', 'get_email', 'list_email_topics', 'get_email_stats', 'list_email_layouts', 'create_email_from_layout',
+            'update_email_layout', 'send_test_email', 'publish_email', 'delete_email', 'create_email_draft', 'update_email',
+            'list_segments', 'create_segment', 'update_segment', 'list_segment_filter_fields',
+        ], $tools);
+        self::assertStringContainsString('search_contacts', $error);
+        self::assertStringContainsString('Switched off on this Mautic instance: contacts, campaigns, points, stages, projects.', $client->instructions);
     }
 }

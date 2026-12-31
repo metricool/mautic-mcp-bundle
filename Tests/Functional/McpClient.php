@@ -16,6 +16,7 @@ final class McpClient
 
     /** @var array<string, mixed> */
     public readonly array $serverInfo;
+    public readonly string $instructions;
     public readonly string $sessionId;
 
     /**
@@ -35,8 +36,10 @@ final class McpClient
             'capabilities'    => new \stdClass(),
             'clientInfo'      => ['name' => 'functional', 'version' => '1'],
         ]);
-        $this->serverInfo = self::message($response)['result']['serverInfo'];
-        $this->sessionId  = $response->getHeaders()['mcp-session-id'][0];
+        $result             = self::message($response)['result'];
+        $this->serverInfo   = $result['serverInfo'];
+        $this->instructions = $result['instructions'];
+        $this->sessionId    = $response->getHeaders()['mcp-session-id'][0];
         $this->http->request('POST', $this->baseUrl.'/mcp', [
             'headers' => $this->headers(),
             'json'    => ['jsonrpc' => '2.0', 'method' => 'notifications/initialized'],

@@ -28,6 +28,7 @@ class McpUserContext
         private readonly TokenStorageInterface $tokenStorage,
         private readonly CorePermissions $security,
         private readonly AuditLogModel $auditLog,
+        private readonly ToolGroups $toolGroups,
     ) {
     }
 
@@ -62,10 +63,13 @@ class McpUserContext
         }
     }
 
-    /** Own/other permission check for an existing entity, as in the Mautic API. */
+    /** Own/other permission check for an existing entity, as in the Mautic API. Contacts and companies (lead:leads) need the contact tools to be on. */
     public function requireEntityAccess(RequestContext $context, object $entity, string $base, string $action): void
     {
         $this->user($context);
+        if ('lead:leads' === $base && !$this->toolGroups->isGroupEnabled('contacts')) {
+            throw new ToolCallException('Contacts and companies are switched off on this Mautic instance.');
+        }
         if (!$this->security->checkPermissionExists("{$base}:{$action}own")) {
             // Bundles with standard permissions only (stages, projects): no own/other.
             if (!$this->security->isGranted("{$base}:{$action}")) {

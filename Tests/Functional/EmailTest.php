@@ -215,4 +215,24 @@ final class EmailTest extends FunctionalTestCase
         self::assertSame(0, self::mautic()->value($sql, $offId));
         self::assertSame(1, self::mautic()->value($sql, $onId));
     }
+
+    /** A test email is filled with a real contact only while the contact tools are on. A sample contact always works. */
+    public function testRealContactInTestEmailNeedsContactTools(): void
+    {
+        $emailId   = self::createEmailDraft(['name' => 'Test email', 'html' => '<p>{contactfield=firstname}</p>']);
+        $arguments = ['id' => $emailId, 'previewContactId' => self::createContact(['email' => 'preview@example.com', 'firstname' => 'Preview'])];
+        $message   = self::mcp(self::WRITE)->data('send_test_email', $arguments)['message'];
+
+        self::mautic()->setParameters(['kopexa_mcp_tool_groups' => ['emails']]);
+        try {
+            $error         = self::mcp(self::WRITE)->error('send_test_email', $arguments);
+            $sampleMessage = self::mcp(self::WRITE)->data('send_test_email', ['id' => $emailId])['message'];
+        } finally {
+            self::mautic()->setParameters(['kopexa_mcp_tool_groups' => []]);
+        }
+
+        self::assertStringStartsWith('Test of "Test email" sent to', $message);
+        self::assertSame('Contacts and companies are switched off on this Mautic instance.', $error);
+        self::assertStringStartsWith('Test of "Test email" sent to', $sampleMessage);
+    }
 }

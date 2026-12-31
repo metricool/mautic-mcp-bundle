@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MauticPlugin\KopexaMcpBundle\Tests\Functional;
 
 use PHPUnit\Framework\Attributes\DataProvider;
+use Symfony\Component\DomCrawler\Crawler;
 
 /**
  * OAuth scopes, the consent page and Mautic's roles.
@@ -85,24 +86,129 @@ final class PermissionTest extends FunctionalTestCase
     /** A user sees and changes only what the Mautic role allows. */
     public function testToolsFollowTheRoleOfTheUser(): void
     {
-        $roleId = self::mautic()->api('POST', 'roles/new', [
-            'name'           => 'AI Editor',
-            'isAdmin'        => 0,
-            'rawPermissions' => ['email:emails' => ['viewown', 'create', 'editown']],
-        ])['role']['id'];
-        $password = 'Ai-Ed1tor-Passw0rd!';
-        self::mautic()->api('POST', 'users/new', [
-            'username'      => 'ai-editor',
-            'firstName'     => 'AI',
-            'lastName'      => 'Editor',
-            'email'         => 'ai-editor@example.com',
-            'role'          => $roleId,
-            'plainPassword' => ['password' => $password, 'confirm' => $password],
-        ]);
-        $editor = new McpClient(self::mautic()->http, self::mautic()->baseUrl, (new SignIn(self::mautic(), 'ai-editor', $password))->accessToken(self::WRITE));
+        $editor = self::mcpWithRole(['kopexa_mcp:tools' => ['emails', 'contacts'], 'email:emails' => ['viewown', 'create', 'editown']], self::WRITE);
 
-        self::assertStringContainsString('role does not allow', $editor->error('search_contacts', ['search' => 'bounce']));
+        self::assertStringContainsString('role does not allow this (lead:leads:viewown', $editor->error('search_contacts', ['search' => 'bounce']));
         self::assertFalse($editor->data('create_email_draft', ['name' => 'Editor draft', 'subject' => 'x', 'html' => '<p>x</p>'])['published']);
+    }
+
+    /** A user gets only the groups of tools ticked in the Mautic role, whatever else the role allows. */
+    public function testRoleGetsOnlyItsToolGroups(): void
+    {
+        $client = self::mcpWithRole(['kopexa_mcp:tools' => ['stages'], 'stage:stages' => ['full'], 'lead:leads' => ['full']], self::WRITE);
+
+        self::assertEqualsCanonicalizing(['list_stages', 'create_stage', 'update_stage'], array_column($client->toolList()['tools'], 'name'));
+        self::assertArrayHasKey('stages', $client->data('list_stages'));
+        self::assertSame('Your Mautic role does not allow the tools for contacts.', $client->error('search_contacts'));
+    }
+
+    /** A role without a ticked group gets no tools. */
+    public function testRoleWithoutToolGroupsGetsNoTools(): void
+    {
+        $client = self::mcpWithRole(['email:emails' => ['full']], self::WRITE);
+
+        self::assertSame([], $client->toolList()['tools']);
+        self::assertSame('Your Mautic role does not allow the tools for emails.', $client->error('list_emails'));
+    }
+
+    /** A role with every group ticked gets the same tools as an administrator. */
+    public function testRoleWithAllToolGroupsGetsAllTools(): void
+    {
+        $client = self::mcpWithRole(['kopexa_mcp:tools' => ['emails', 'segments', 'contacts', 'campaigns', 'points', 'stages', 'projects']], self::WRITE);
+
+        self::assertSame(self::mcp(self::WRITE)->toolList(), $client->toolList());
+    }
+
+    /** A disabled user gets no tools, also while the token still works. */
+    public function testDisabledUserGetsNoTools(): void
+    {
+        $client = self::mcpWithRole(['kopexa_mcp:tools' => ['stages'], 'stage:stages' => ['full']], self::WRITE);
+        self::mautic()->execute('UPDATE users SET is_published = 0 WHERE id = ?', self::mautic()->value('SELECT MAX(id) FROM users'));
+
+        self::assertSame('The Mautic user of this access token does not exist or is disabled.', $client->toolListError());
+        self::assertSame('The Mautic user of this access token does not exist or is disabled.', $client->error('list_stages'));
+    }
+
+    /** Without the contact tools, the other tools of a role leave contacts and companies out too. */
+    public function testRoleWithoutContactToolsSeesNoContacts(): void
+    {
+        $client = self::mcpWithRole([
+            'kopexa_mcp:tools' => ['emails', 'projects'],
+            'email:emails'     => ['full'],
+            'lead:leads'       => ['full'],
+            'project:project'  => ['full'],
+        ], self::WRITE);
+        $testEmail = [
+            'id'               => self::createEmailDraft(['name' => 'Test email of a role']),
+            'previewContactId' => self::createContact(['email' => 'role-preview@example.com']),
+        ];
+
+        self::assertSame('Your Mautic role does not allow the tools for contacts.', $client->error('send_test_email', $testEmail));
+        self::assertNotContains('company', $client->data('list_projects')['item_types']);
+        self::assertContains('company', self::mcp(self::WRITE)->data('list_projects')['item_types']);
+    }
+
+    /** The role page has a box for each group of tools this Mautic offers. */
+    public function testRolePageShowsTheToolGroups(): void
+    {
+        $path = '/s/roles/edit/'.self::createRole(['kopexa_mcp:tools' => ['segments']]);
+        self::assertSame(['emails' => false, 'segments' => true, 'contacts' => false, 'campaigns' => false, 'points' => false, 'stages' => false, 'projects' => false], self::toolGroupBoxes($path));
+
+        self::mautic()->setParameters(['kopexa_mcp_tool_groups' => ['emails', 'segments']]);
+        try {
+            $boxes = self::toolGroupBoxes($path);
+        } finally {
+            self::mautic()->setParameters(['kopexa_mcp_tool_groups' => []]);
+        }
+
+        self::assertSame(['emails' => false, 'segments' => true], $boxes);
+    }
+
+    /** Boxes saved on the role page count at the next request of a client, without a new sign-in. */
+    public function testSavedRolePageChangesTheTools(): void
+    {
+        $client = self::mcpWithRole(['stage:stages' => ['full']], self::WRITE);
+        $path   = '/s/roles/edit/'.self::mautic()->value('SELECT MAX(id) FROM roles');
+
+        self::saveToolGroups($path, ['stages']);
+        self::assertSame(['stages'], array_keys(self::toolGroupBoxes($path), true, true));
+        self::assertEqualsCanonicalizing(['list_stages', 'create_stage', 'update_stage'], array_column($client->toolList()['tools'], 'name'));
+        self::assertArrayHasKey('stages', $client->data('list_stages'));
+
+        self::saveToolGroups($path, []);
+        self::assertSame([], array_keys(self::toolGroupBoxes($path), true, true));
+        self::assertSame([], $client->toolList()['tools']);
+        self::assertSame('Your Mautic role does not allow the tools for stages.', $client->error('list_stages'));
+    }
+
+    /**
+     * Saves the page of a role with these groups of tools ticked.
+     *
+     * @param string       $path   the path of the page
+     * @param list<string> $groups the groups to tick, the others are unticked
+     */
+    private static function saveToolGroups(string $path, array $groups): void
+    {
+        $browser = self::signIn();
+        $form    = $browser->page($path)->selectButton('role[buttons][save]')->form();
+        foreach ($form['role[permissions][kopexa_mcp:tools]'] as $checkbox) {
+            in_array($checkbox->availableOptionValues()[0], $groups, true) ? $checkbox->tick() : $checkbox->untick();
+        }
+        $browser->submit($form);
+    }
+
+    /**
+     * Returns the boxes for the groups of tools on the page of a role.
+     *
+     * @param string $path the path of the page
+     *
+     * @return array<string, bool> whether each box is ticked, by group
+     */
+    private static function toolGroupBoxes(string $path): array
+    {
+        $boxes = self::signIn()->page($path)->filter('input[name="role[permissions][kopexa_mcp:tools][]"]');
+
+        return array_column($boxes->each(static fn (Crawler $box): array => [$box->attr('value'), null !== $box->attr('checked')]), 1, 0);
     }
 
     /**

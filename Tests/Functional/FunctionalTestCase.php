@@ -46,6 +46,42 @@ abstract class FunctionalTestCase extends TestCase
     }
 
     /**
+     * Creates a user with a new role and returns an MCP client of that user.
+     *
+     * @param array<string, list<string>> $permissions what the role allows, by Mautic permission
+     * @param list<string>                $scopes      the scopes the client has
+     *
+     * @return McpClient the client
+     */
+    protected static function mcpWithRole(array $permissions, array $scopes): McpClient
+    {
+        $username = 'user-'.bin2hex(random_bytes(4));
+        $password = 'Functional-Us3r-Passw0rd!';
+        self::mautic()->api('POST', 'users/new', [
+            'username'      => $username,
+            'firstName'     => 'Functional',
+            'lastName'      => 'User',
+            'email'         => $username.'@example.com',
+            'role'          => self::createRole($permissions),
+            'plainPassword' => ['password' => $password, 'confirm' => $password],
+        ]);
+
+        return new McpClient(self::mautic()->http, self::mautic()->baseUrl, (new SignIn(self::mautic(), $username, $password))->accessToken($scopes));
+    }
+
+    /**
+     * Creates a role through Mautic's API.
+     *
+     * @param array<string, list<string>> $permissions what it allows, by Mautic permission
+     *
+     * @return int its ID
+     */
+    protected static function createRole(array $permissions): int
+    {
+        return self::mautic()->api('POST', 'roles/new', ['name' => 'Functional test', 'isAdmin' => 0, 'rawPermissions' => $permissions])['role']['id'];
+    }
+
+    /**
      * Creates a contact through Mautic's API.
      *
      * @param array<string, mixed> $fields its fields

@@ -232,7 +232,7 @@ final class EmailTest extends FunctionalTestCase
         }
 
         self::assertStringStartsWith('Test of "Test email" sent to', $message);
-        self::assertSame('Contacts and companies are switched off on this Mautic instance.', $error);
+        self::assertSame('The tools for contacts are switched off on this Mautic instance.', $error);
         self::assertStringStartsWith('Test of "Test email" sent to', $sampleMessage);
     }
 }

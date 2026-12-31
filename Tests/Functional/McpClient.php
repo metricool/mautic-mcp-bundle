@@ -57,6 +57,16 @@ final class McpClient
     }
 
     /**
+     * Returns the reason the server gave for not listing the tools.
+     *
+     * @return string the error message
+     */
+    public function toolListError(): string
+    {
+        return self::message($this->send('tools/list'))['error']['message'];
+    }
+
+    /**
      * Calls a tool.
      *
      * @param string               $tool      the name of the tool

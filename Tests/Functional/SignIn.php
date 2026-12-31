@@ -52,7 +52,7 @@ final class SignIn
      */
     public function consentPage(array $scopes): Crawler
     {
-        return $this->browser->request('GET', $this->mautic->baseUrl.'/s/oauth2/authorize?'.http_build_query([
+        return $this->page('/s/oauth2/authorize?'.http_build_query([
             'response_type'         => 'code',
             'client_id'             => $this->clientId,
             'redirect_uri'          => self::REDIRECT_URI,
@@ -62,6 +62,18 @@ final class SignIn
             'scope'                 => implode(' ', $scopes),
             'resource'              => $this->mautic->baseUrl.'/mcp',
         ]));
+    }
+
+    /**
+     * Opens a page of Mautic.
+     *
+     * @param string $path its path
+     *
+     * @return Crawler the page
+     */
+    public function page(string $path): Crawler
+    {
+        return $this->browser->request('GET', $this->mautic->baseUrl.$path);
     }
 
     /**

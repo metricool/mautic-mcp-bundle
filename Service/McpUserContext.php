@@ -63,12 +63,47 @@ class McpUserContext
         }
     }
 
-    /** Own/other permission check for an existing entity, as in the Mautic API. Contacts and companies (lead:leads) need the contact tools to be on. */
+    /**
+     * Tells whether the user may use a group of tools.
+     *
+     * @param RequestContext $context the request
+     * @param string         $group   the name of the group
+     *
+     * @return bool true when this Mautic offers the group and the role of the user has its box ticked
+     *
+     * @throws ToolCallException when the user is disabled
+     */
+    public function canUseToolGroup(RequestContext $context, string $group): bool
+    {
+        $this->user($context);
+
+        return $this->toolGroups->isGroupEnabled($group) && $this->security->isGranted('kopexa_mcp:tools:'.$group);
+    }
+
+    /**
+     * Rejects the call unless the user may use a group of tools.
+     *
+     * @param RequestContext $context the request
+     * @param string         $group   the name of the group
+     *
+     * @throws ToolCallException when the group is off or the role does not allow it
+     */
+    public function requireToolGroup(RequestContext $context, string $group): void
+    {
+        if (!$this->toolGroups->isGroupEnabled($group)) {
+            throw new ToolCallException(sprintf('The tools for %s are switched off on this Mautic instance.', $group));
+        }
+        if (!$this->canUseToolGroup($context, $group)) {
+            throw new ToolCallException(sprintf('Your Mautic role does not allow the tools for %s.', $group));
+        }
+    }
+
+    /** Own/other permission check for an existing entity, as in the Mautic API. Contacts and companies (lead:leads) also need the group "contacts". */
     public function requireEntityAccess(RequestContext $context, object $entity, string $base, string $action): void
     {
         $this->user($context);
-        if ('lead:leads' === $base && !$this->toolGroups->isGroupEnabled('contacts')) {
-            throw new ToolCallException('Contacts and companies are switched off on this Mautic instance.');
+        if ('lead:leads' === $base) {
+            $this->requireToolGroup($context, 'contacts');
         }
         if (!$this->security->checkPermissionExists("{$base}:{$action}own")) {
             // Bundles with standard permissions only (stages, projects): no own/other.

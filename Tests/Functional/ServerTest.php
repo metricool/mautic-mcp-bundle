@@ -70,7 +70,7 @@ final class ServerTest extends FunctionalTestCase
             'update_email_layout', 'send_test_email', 'publish_email', 'delete_email', 'create_email_draft', 'update_email',
             'list_segments', 'create_segment', 'update_segment', 'list_segment_filter_fields',
         ], $tools);
-        self::assertStringContainsString('search_contacts', $error);
+        self::assertSame('The tools for contacts are switched off on this Mautic instance.', $error);
         self::assertStringContainsString('Switched off on this Mautic instance: contacts, campaigns, points, stages, projects.', $client->instructions);
     }
 }

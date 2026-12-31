@@ -9,11 +9,12 @@ use Mautic\CoreBundle\Helper\CoreParametersHelper;
 /**
  * The tools by group. The parameter kopexa_mcp_tool_groups lists the groups
  * this Mautic offers, the others are off for everybody, whatever their role.
- * An empty list offers all groups.
+ * An empty list offers all groups. Of the offered groups, a user gets the ones
+ * ticked in the Mautic role (McpPermissions).
  */
 final class ToolGroups
 {
-    /** The tools of each group. Tools for contacts and companies are in "contacts". While it is off, no other tool shows or changes one. */
+    /** The tools of each group. Tools for contacts and companies are in "contacts". A user without that group sees and changes none with the other tools. */
     private const TOOLS = [
         'emails'    => ['list_emails', 'get_email', 'list_email_topics', 'get_email_stats', 'list_email_layouts', 'create_email_from_layout', 'update_email_layout', 'create_email_draft', 'update_email', 'send_test_email', 'publish_email', 'delete_email'],
         'segments'  => ['list_segments', 'list_segment_filter_fields', 'create_segment', 'update_segment'],
@@ -34,19 +35,19 @@ final class ToolGroups
     }
 
     /**
-     * Tells whether this Mautic offers a tool.
+     * Returns the group of a tool.
      *
      * @param string $tool the name of the tool
      *
-     * @return bool true when its group is on
+     * @return string the name of the group
      *
      * @throws \LogicException when the tool has no group
      */
-    public function isToolEnabled(string $tool): bool
+    public function toolGroup(string $tool): string
     {
         foreach (self::TOOLS as $group => $tools) {
             if (in_array($tool, $tools, true)) {
-                return $this->isGroupEnabled($group);
+                return $group;
             }
         }
 

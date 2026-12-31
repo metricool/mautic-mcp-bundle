@@ -8,6 +8,7 @@ use Doctrine\DBAL\Connection;
 use Firebase\JWT\Key;
 use GuzzleHttp\Psr7\HttpFactory;
 use Mcp\Capability\Registry;
+use Mcp\Capability\Registry\ReferenceHandler;
 use Mcp\Schema\ToolAnnotations;
 use Mcp\Server;
 use Mcp\Server\Session\Psr16SessionStore;
@@ -19,6 +20,8 @@ use Mcp\Server\Transport\Http\OAuth\JwtTokenValidator;
 use Mcp\Server\Transport\Http\OAuth\ProtectedResourceMetadata;
 use Mcp\Server\Transport\Http\OAuth\ScopePolicy;
 use Mcp\Server\Transport\StreamableHttpTransport;
+use MauticPlugin\KopexaMcpBundle\Handler\ToolListHandler;
+use MauticPlugin\KopexaMcpBundle\Handler\ToolReferenceHandler;
 use MauticPlugin\KopexaMcpBundle\Tools\CompanyTools;
 use MauticPlugin\KopexaMcpBundle\Tools\EmailLifecycleTools;
 use MauticPlugin\KopexaMcpBundle\Tools\ContactTools;
@@ -64,6 +67,7 @@ class McpServerFactory
         private readonly ProjectTools $projectTools,
         private readonly EmailLifecycleTools $emailLifecycle,
         private readonly ToolGroups $toolGroups,
+        private readonly McpUserContext $auth,
         private readonly Connection $connection,
         private readonly LoggerInterface $logger,
     ) {
@@ -132,11 +136,11 @@ class McpServerFactory
         $disabledGroups      = $this->toolGroups->disabledGroups();
         $disabledGroupsLines = [] === $disabledGroups ? [] : [sprintf('Switched off on this Mautic instance: %s. Their tools do not exist here for anybody, also where these instructions or other tools name them.', implode(', ', $disabledGroups))];
 
-        $server = Server::builder()
+        return Server::builder()
             ->setRegistry($registry)
+            ->addRequestHandler(new ToolListHandler($registry, $this->toolGroups, $this->auth))
+            ->setReferenceHandler(new ToolReferenceHandler(new ReferenceHandler(), $this->toolGroups, $this->auth))
             ->setServerInfo('Mautic', self::VERSION, 'Mautic marketing automation (Kopexa build)', websiteUrl: $this->oauth->issuer(), title: 'Mautic')
-            // One page for all tools: not every client follows nextCursor.
-            ->setPaginationLimit(200)
             ->setInstructions(implode("\n", [
                 'Mautic marketing automation. Read contacts, segments, emails, campaigns and email statistics.',
                 'Emails: prefer create_email_from_layout (brand theme from panels and elements, see list_email_layouts; editable in Mautic\'s builder) over create_email_draft (raw HTML). Then send_test_email to the user and share the "url" for review.',
@@ -148,7 +152,7 @@ class McpServerFactory
                 'For exports to other systems, search_contacts / search_companies with includeFields return all fields; paginate with limit/offset. get_contact_activity shows a contact\'s history (opens, clicks, visits, forms, points).',
                 'Emails and new campaigns are created unpublished. publish_email (scope mcp:emails:publish) publishes or unpublishes an email: publishing a SEGMENT email SENDS it to its segments. delete_email (scope mcp:emails:delete) deletes unpublished emails no campaign uses. Call both with dryRun first, show the user live_effects (recipients, campaigns) or what is lost, and act only after they confirm. Publishing campaigns stays with a person in Mautic.',
                 'Exception: flows of RUNNING (published) campaigns can be edited (set_campaign_steps, update/add/remove_campaign_step) if the instance allows it and the user granted the scope mcp:campaigns:live. Such changes are live: Mautic\'s scheduler executes them for the contacts in the campaign and can send emails. Always call with dryRun first, show the user live_effects (outbound steps, contacts in the campaign, save_allowed) and save only after they confirm.',
-                'Every call runs with the Mautic permissions of the signed-in user.',
+                'Every call runs with the Mautic permissions of the signed-in user. The tool list has only the groups of tools the role of the user allows, also where these instructions or other tools name more.',
                 'Return the "url" of created drafts to the user so they can review them.',
                 ...$disabledGroupsLines,
             ]))
@@ -218,13 +222,5 @@ class McpServerFactory
             ->addTool([$this->projectTools, 'addToProject'], 'add_to_project', 'Add items to project', null, new ToolAnnotations(readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false))
             ->addTool([$this->projectTools, 'removeFromProject'], 'remove_from_project', 'Remove items from project', null, new ToolAnnotations(readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false))
             ->build();
-
-        foreach (array_keys($registry->getTools()->references) as $tool) {
-            if (!$this->toolGroups->isToolEnabled($tool)) {
-                $registry->unregisterTool($tool);
-            }
-        }
-
-        return $server;
     }
 }

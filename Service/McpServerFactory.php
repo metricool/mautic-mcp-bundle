@@ -7,6 +7,7 @@ namespace MauticPlugin\KopexaMcpBundle\Service;
 use Doctrine\DBAL\Connection;
 use Firebase\JWT\Key;
 use GuzzleHttp\Psr7\HttpFactory;
+use Mcp\Capability\Registry;
 use Mcp\Schema\ToolAnnotations;
 use Mcp\Server;
 use Mcp\Server\Session\Psr16SessionStore;
@@ -62,6 +63,7 @@ class McpServerFactory
         private readonly StageTools $stageTools,
         private readonly ProjectTools $projectTools,
         private readonly EmailLifecycleTools $emailLifecycle,
+        private readonly ToolGroups $toolGroups,
         private readonly Connection $connection,
         private readonly LoggerInterface $logger,
     ) {
@@ -126,7 +128,12 @@ class McpServerFactory
         $ro = new ToolAnnotations(readOnlyHint: true, openWorldHint: false);
         $rw = new ToolAnnotations(readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false);
 
-        return Server::builder()
+        $registry            = new Registry(logger: $this->logger);
+        $disabledGroups      = $this->toolGroups->disabledGroups();
+        $disabledGroupsLines = [] === $disabledGroups ? [] : [sprintf('Switched off on this Mautic instance: %s. Their tools do not exist here for anybody, also where these instructions or other tools name them.', implode(', ', $disabledGroups))];
+
+        $server = Server::builder()
+            ->setRegistry($registry)
             ->setServerInfo('Mautic', self::VERSION, 'Mautic marketing automation (Kopexa build)', websiteUrl: $this->oauth->issuer(), title: 'Mautic')
             // One page for all tools: not every client follows nextCursor.
             ->setPaginationLimit(200)
@@ -143,6 +150,7 @@ class McpServerFactory
                 'Exception: flows of RUNNING (published) campaigns can be edited (set_campaign_steps, update/add/remove_campaign_step) if the instance allows it and the user granted the scope mcp:campaigns:live. Such changes are live: Mautic\'s scheduler executes them for the contacts in the campaign and can send emails. Always call with dryRun first, show the user live_effects (outbound steps, contacts in the campaign, save_allowed) and save only after they confirm.',
                 'Every call runs with the Mautic permissions of the signed-in user.',
                 'Return the "url" of created drafts to the user so they can review them.',
+                ...$disabledGroupsLines,
             ]))
             ->setLogger($this->logger)
             ->setSession(new Psr16SessionStore($cache, 'session-', 3600))
@@ -210,5 +218,13 @@ class McpServerFactory
             ->addTool([$this->projectTools, 'addToProject'], 'add_to_project', 'Add items to project', null, new ToolAnnotations(readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false))
             ->addTool([$this->projectTools, 'removeFromProject'], 'remove_from_project', 'Remove items from project', null, new ToolAnnotations(readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false))
             ->build();
+
+        foreach (array_keys($registry->getTools()->references) as $tool) {
+            if (!$this->toolGroups->isToolEnabled($tool)) {
+                $registry->unregisterTool($tool);
+            }
+        }
+
+        return $server;
     }
 }

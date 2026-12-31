@@ -35,5 +35,6 @@ return [
         // Allow changes to RUNNING (published) campaigns at all. The token
         // additionally needs the scope mcp:campaigns:live.
         'kopexa_mcp_live_campaign_edits' => true,
+        'kopexa_mcp_tool_groups'         => [],
     ],
 ];

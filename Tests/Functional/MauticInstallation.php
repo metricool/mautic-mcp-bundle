@@ -72,7 +72,7 @@ final class MauticInstallation
     }
 
     /**
-     * Changes parameters in Mautic's config/local.php and clears the cache.
+     * Changes parameters in Mautic's config/local.php and clears the cache. MCP clients asked for after it open a new session.
      *
      * @param array<string, mixed> $changes the new values by parameter name
      */
@@ -83,6 +83,7 @@ final class MauticInstallation
         include $file;
         file_put_contents($file, "<?php\n\$parameters = ".var_export(array_replace($parameters, $changes), true).";\n");
         (new Filesystem())->remove(glob($this->directory.'/var/cache/*') ?: []);
+        $this->mcpClients = [];
     }
 
     /**

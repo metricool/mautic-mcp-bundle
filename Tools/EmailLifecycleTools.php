@@ -155,17 +155,16 @@ class EmailLifecycleTools
             ];
         }
         if ('list' === $email->getEmailType()) {
-            // Members of its segments who did not get it (as on publish, before the date rules).
-            $pending        = (int) $this->emails->getPendingLeads($email, null, true);
             $startDate      = $start ?? $email->getPublishUp();
+            $recipientCount = $this->recipientCount($email, $startDate);
             $newMembersNote = $email->getContinueSending() ? ', and later to new segment members.' : '. People who join its segments after the start do not get it.';
 
             return [
                 'sends'      => true,
-                'recipients' => $pending,
+                'recipients' => $recipientCount,
                 'segments'   => array_map(fn ($s): array => ['id' => (int) $s->getId(), 'name' => (string) $s->getName()], $email->getLists()->toArray()),
                 'when'       => $startDate > new \DateTime() ? $startDate->format(DATE_ATOM) : 'with the next broadcast run (cron)',
-                'note'       => sprintf('Publishing SENDS this email to %d contact(s), except Do-Not-Contact and contacts who switched its topic off%s', $pending, $newMembersNote),
+                'note'       => sprintf('Publishing SENDS this email to %d contact(s), except Do-Not-Contact and contacts who switched its topic off%s', $recipientCount, $newMembersNote),
             ];
         }
 
@@ -176,6 +175,25 @@ class EmailLifecycleTools
                 ? 'Not used by any campaign: publishing alone sends nothing.'
                 : 'Published campaigns that use it send it to contacts reaching that step.',
         ];
+    }
+
+    /**
+     * Counts the contacts Mautic's broadcast job would send a segment email to with this start date.
+     * EmailModel::getPendingLeads() counts with the date the email has now.
+     *
+     * @param Email                   $email     the segment email
+     * @param \DateTimeInterface|null $startDate its start date once it is published
+     *
+     * @return int the number of contacts who have not got it yet
+     */
+    private function recipientCount(Email $email, ?\DateTimeInterface $startDate): int
+    {
+        return (int) $this->emails->getRepository()->getEmailPendingLeads(
+            $email->getId(),
+            $email->getRelatedEntityIds(),
+            countOnly: true,
+            sendStopDate: $email->getContinueSending() ? null : $startDate,
+        );
     }
 
     /** @return list<array{id: int, name: string, published: bool}> campaigns with a step sending this email */

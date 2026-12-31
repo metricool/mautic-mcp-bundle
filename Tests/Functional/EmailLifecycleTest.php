@@ -135,9 +135,7 @@ final class EmailLifecycleTest extends FunctionalTestCase
     #[TestWith([true, 'and later to new segment members.', 2])]
     public function testLaterSegmentMembers(bool $continueSending, string $expectedNote, int $expectedSentCount): void
     {
-        $segmentId = self::createSegment('Later members');
-        self::addToSegment($segmentId, self::createContact(['email' => 'member@example.com']));
-        self::mautic()->execute('UPDATE lead_lists_leads SET date_added = ? WHERE leadlist_id = ?', '2026-01-01 00:00:00', $segmentId);
+        $segmentId     = self::createSegmentWithOldMember('Later members');
         $lateContactId = self::createContact(['email' => 'late@example.com']);
         $id            = self::createSegmentEmail('Later members', segmentId: $segmentId);
         self::mautic()->execute('UPDATE emails SET continue_sending = ? WHERE id = ?', (int) $continueSending, $id);
@@ -175,6 +173,38 @@ final class EmailLifecycleTest extends FunctionalTestCase
         self::assertSame(0, self::sentCountAfterBroadcast($id));
     }
 
+    /** The dry run counts the people the email reaches with its new start date, not with the one it had. */
+    public function testRecipientsFollowTheNewDate(): void
+    {
+        $client    = self::mcp(self::EMAILS_LIVE);
+        $segmentId = self::createSegmentWithOldMember('Second start');
+        self::addToSegment($segmentId, self::createContact(['email' => 'joined-now@example.com']));
+        $id = self::createSegmentEmail('Second start', segmentId: $segmentId);
+
+        self::assertSame(1, self::recipientCount($id, '2026-06-01T09:00:00+02:00'));
+        $client->data('publish_email', ['id' => $id, 'publishUp' => '2026-06-01T09:00:00+02:00']);
+        self::assertSame(1, self::sentCountAfterBroadcast($id));
+        self::assertSame(0, self::recipientCount($id));
+
+        $now = date(DATE_ATOM);
+        self::assertSame(1, self::recipientCount($id, $now));
+        $client->data('publish_email', ['id' => $id, 'publishUp' => $now]);
+        self::assertSame(2, self::sentCountAfterBroadcast($id));
+    }
+
+    /** With "Continue sending" on, the dry run also counts the people who joined after the start. */
+    public function testRecipientsWithContinueSending(): void
+    {
+        $segmentId = self::createSegmentWithOldMember('Continue sending');
+        self::addToSegment($segmentId, self::createContact(['email' => 'joined-later@example.com']));
+        $id = self::createSegmentEmail('Continue sending', segmentId: $segmentId);
+        self::mautic()->execute('UPDATE emails SET continue_sending = 1 WHERE id = ?', $id);
+
+        self::assertSame(2, self::recipientCount($id, '2026-06-01T09:00:00+02:00'));
+        self::mcp(self::EMAILS_LIVE)->data('publish_email', ['id' => $id, 'publishUp' => '2026-06-01T09:00:00+02:00']);
+        self::assertSame(2, self::sentCountAfterBroadcast($id));
+    }
+
     /** A template email gets no start date. */
     public function testTemplateEmailGetsNoDate(): void
     {
@@ -208,6 +238,35 @@ final class EmailLifecycleTest extends FunctionalTestCase
         self::assertTrue(self::emailExists($id));
         self::assertSame('Deleted.', self::mcp(self::EMAILS_LIVE)->data('delete_email', ['id' => $id])['message']);
         self::assertFalse(self::emailExists($id));
+    }
+
+    /**
+     * Creates a segment with one contact who joined it on 1 January 2026.
+     *
+     * @param string $name its name
+     *
+     * @return int its ID
+     */
+    private static function createSegmentWithOldMember(string $name): int
+    {
+        $id = self::createSegment($name);
+        self::addToSegment($id, self::createContact(['email' => 'member@example.com']));
+        self::mautic()->execute('UPDATE lead_lists_leads SET date_added = ? WHERE leadlist_id = ?', '2026-01-01 00:00:00', $id);
+
+        return $id;
+    }
+
+    /**
+     * Returns how many people would get an email, as a dry run of publishing it shows.
+     *
+     * @param int         $id        the email
+     * @param string|null $publishUp the new start date, or null to keep the one it has
+     *
+     * @return int the number of people
+     */
+    private static function recipientCount(int $id, ?string $publishUp = null): int
+    {
+        return self::mcp(self::EMAILS_LIVE)->data('publish_email', ['id' => $id, 'publishUp' => $publishUp, 'dryRun' => true])['live_effects']['recipients'];
     }
 
     /**

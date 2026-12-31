@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MauticPlugin\KopexaMcpBundle\Tests\Functional;
 
 use PHPUnit\Framework\Attributes\Depends;
+use PHPUnit\Framework\Attributes\TestWith;
 
 /**
  * Publishing, unpublishing and deleting emails, with what reaches the contacts.
@@ -123,6 +124,55 @@ final class EmailLifecycleTest extends FunctionalTestCase
         self::assertSame(2, self::sentCountAfterBroadcast($id));
     }
 
+    /**
+     * People who join the segment after the start get the email only with "Continue sending" on, and the answers say so.
+     *
+     * @param bool   $continueSending   the setting of the email
+     * @param string $expectedNote      what publish_email says about them
+     * @param int    $expectedSentCount how often the email is sent once one more contact has joined
+     */
+    #[TestWith([false, 'People who join its segments after the start do not get it.', 1])]
+    #[TestWith([true, 'and later to new segment members.', 2])]
+    public function testLaterSegmentMembers(bool $continueSending, string $expectedNote, int $expectedSentCount): void
+    {
+        $segmentId = self::createSegment('Later members');
+        self::addToSegment($segmentId, self::createContact(['email' => 'member@example.com']));
+        self::mautic()->execute('UPDATE lead_lists_leads SET date_added = ? WHERE leadlist_id = ?', '2026-01-01 00:00:00', $segmentId);
+        $lateContactId = self::createContact(['email' => 'late@example.com']);
+        $id            = self::createSegmentEmail('Later members', segmentId: $segmentId);
+        self::mautic()->execute('UPDATE emails SET continue_sending = ? WHERE id = ?', (int) $continueSending, $id);
+
+        $note = self::mcp(self::EMAILS_LIVE)->data('publish_email', ['id' => $id])['live_effects']['note'];
+        self::assertSame(1, self::sentCountAfterBroadcast($id));
+        $listedEmailIds = self::emailIdsForNewMember($segmentId, $lateContactId);
+        self::addToSegment($segmentId, $lateContactId);
+
+        self::assertStringEndsWith($expectedNote, $note);
+        self::assertSame($continueSending ? [$id] : [], $listedEmailIds);
+        self::assertSame($expectedSentCount, self::sentCountAfterBroadcast($id));
+    }
+
+    /** People who join the segment before the start date get the email, so the answer names it. */
+    public function testMembersBeforeTheStartAreShownTheEmail(): void
+    {
+        $segmentId = self::createSegment('Scheduled');
+        $id        = self::createSegmentEmail('Scheduled', segmentId: $segmentId);
+        self::mcp(self::EMAILS_LIVE)->data('publish_email', ['id' => $id, 'publishUp' => '2030-01-01T09:00:00+01:00']);
+
+        self::assertSame([$id], self::emailIdsForNewMember($segmentId, self::createContact(['email' => 'before@example.com'])));
+    }
+
+    /** An email published in Mautic without a date is not sent, so the answer does not name it. */
+    public function testEmailWithoutDateIsNotShown(): void
+    {
+        $segmentId = self::createSegment('No start date');
+        $id        = self::createSegmentEmail('No start date', segmentId: $segmentId);
+        self::mautic()->execute('UPDATE emails SET is_published = 1, continue_sending = 1 WHERE id = ?', $id);
+
+        self::assertSame([], self::emailIdsForNewMember($segmentId, self::createContact(['email' => 'undated@example.com'])));
+        self::assertSame(0, self::sentCountAfterBroadcast($id));
+    }
+
     /** A template email gets no start date. */
     public function testTemplateEmailGetsNoDate(): void
     {
@@ -159,16 +209,32 @@ final class EmailLifecycleTest extends FunctionalTestCase
     }
 
     /**
-     * Creates a draft for the segment.
+     * Creates a draft for a segment.
      *
-     * @param string $name its name
-     * @param string $html its content
+     * @param string   $name      its name
+     * @param string   $html      its content
+     * @param int|null $segmentId the segment, or null for the one with two contacts
      *
      * @return int its ID
      */
-    private static function createSegmentEmail(string $name, string $html = self::HTML): int
+    private static function createSegmentEmail(string $name, string $html = self::HTML, ?int $segmentId = null): int
     {
-        return self::createEmailDraft(['name' => $name, 'html' => $html, 'type' => 'segment', 'segmentIds' => [self::$segmentId]]);
+        return self::createEmailDraft(['name' => $name, 'html' => $html, 'type' => 'segment', 'segmentIds' => [$segmentId ?? self::$segmentId]]);
+    }
+
+    /**
+     * Returns the segment emails a contact would get by joining a segment, as a dry run shows them.
+     *
+     * @param int $segmentId the segment
+     * @param int $contactId the contact
+     *
+     * @return list<int> the IDs of the emails
+     */
+    private static function emailIdsForNewMember(int $segmentId, int $contactId): array
+    {
+        $effects = self::mcp(self::CONTACTS_WRITE)->data('add_contacts_to_segment', ['segmentId' => $segmentId, 'contactIds' => [$contactId], 'dryRun' => true])['live_effects'];
+
+        return array_column($effects['published_segment_emails'], 'id');
     }
 
     /**

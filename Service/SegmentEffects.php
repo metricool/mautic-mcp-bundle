@@ -22,7 +22,8 @@ class SegmentEffects
     /**
      * What joining these segments sets in motion: running campaigns that use
      * them (Mautic's scheduler adds new members) and published segment
-     * emails (the broadcast job sends them to members who did not get them).
+     * emails that reach new members (they have not started yet, or have
+     * "Continue sending" on).
      *
      * @param list<LeadList> $segments
      *
@@ -46,11 +47,13 @@ class SegmentEffects
              WHERE x.leadlist_id IN (?) AND c.is_published = 1 AND c.deleted IS NULL ORDER BY c.id",
             [$ids], [ArrayParameterType::INTEGER]
         );
+        $now    = (new \DateTimeImmutable('now', new \DateTimeZone('UTC')))->format('Y-m-d H:i:s');
         $emails = $this->connection->fetchAllAssociative(
             "SELECT DISTINCT e.id, e.name, e.subject FROM {$prefix}emails e JOIN {$prefix}email_list_xref x ON x.email_id = e.id
              WHERE x.leadlist_id IN (?) AND e.is_published = 1 AND e.email_type = 'list'
-               AND (e.publish_down IS NULL OR e.publish_down > ?) ORDER BY e.id",
-            [$ids, (new \DateTimeImmutable('now', new \DateTimeZone('UTC')))->format('Y-m-d H:i:s')], [ArrayParameterType::INTEGER, ParameterType::STRING]
+               AND (e.publish_down IS NULL OR e.publish_down > ?)
+               AND (e.publish_up > ? OR (e.publish_up IS NOT NULL AND e.continue_sending = 1)) ORDER BY e.id",
+            [$ids, $now, $now], [ArrayParameterType::INTEGER, ParameterType::STRING, ParameterType::STRING]
         );
         $cast = fn (array $rows): array => array_map(fn (array $r): array => ['id' => (int) $r['id']] + $r, $rows);
 
@@ -58,8 +61,8 @@ class SegmentEffects
             'running_campaigns'        => $cast($campaigns),
             'published_segment_emails' => $cast($emails),
             'note'                     => [] === $campaigns && [] === $emails
-                ? 'No running campaign or published segment email uses these segments.'
-                : 'New members enter these campaigns with the next campaign run and get these segment emails with the next broadcast run (cron), unless they are Do-Not-Contact.',
+                ? 'New members enter no running campaign and get no published segment email.'
+                : 'New members enter these campaigns with the next campaign run and get these segment emails with the next broadcast run (cron) after their start date, unless they are Do-Not-Contact.',
         ];
     }
 }

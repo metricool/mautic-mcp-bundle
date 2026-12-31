@@ -143,7 +143,7 @@ class SegmentTools
     }
 
     /**
-     * Change name, description or filters of a segment. New filters replace the old ones. If running campaigns or published segment emails use the segment, contacts that newly match enter them: call with dryRun first and show the user live_effects and the matching count.
+     * Change name, description or filters of a segment. New filters replace the old ones. Contacts that newly match can enter running campaigns that use the segment and receive its published segment emails: call with dryRun first and show the user live_effects and the matching count.
      *
      * @param list<array<string, mixed>>|null $filters Replace the filters ([] = static segment)
      *

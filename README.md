@@ -61,8 +61,9 @@ The parameter `kopexa_mcp_tool_groups` in `config/local.php` lists the groups
 of tools this Mautic offers, e.g. `['emails', 'segments']`. The groups are
 `emails`, `segments`, `contacts` (contacts and companies), `campaigns`,
 `points`, `stages` and `projects`. The tools of a group that is not in the
-list do not exist for anybody, whatever their role. An empty list, the
-default, offers all groups.
+list do not exist for anybody, whatever their role. Without `contacts`, the
+project tools leave companies out too. An empty list, the default, offers all
+groups.
 
 Setup, tools and permission model: [docs/mcp.md](https://github.com/kopexa-grc/mautic-stack/blob/main/docs/mcp.md).
 

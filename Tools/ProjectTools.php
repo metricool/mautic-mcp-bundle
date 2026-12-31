@@ -15,6 +15,7 @@ use Mcp\Capability\Attribute\Schema;
 use Mcp\Exception\ToolCallException;
 use Mcp\Server\RequestContext;
 use MauticPlugin\KopexaMcpBundle\Service\McpUserContext;
+use MauticPlugin\KopexaMcpBundle\Service\ToolGroups;
 
 /**
  * Projects (Mautic 7): group emails, campaigns, segments, forms, pages,
@@ -32,6 +33,7 @@ class ProjectTools
         private readonly ProjectEntityLoaderService $loader,
         private readonly EntityManagerInterface $em,
         private readonly CoreParametersHelper $parameters,
+        private readonly ToolGroups $toolGroups,
     ) {
     }
 
@@ -48,7 +50,7 @@ class ProjectTools
             $this->projects->getRepository()->findBy([], ['name' => 'ASC']),
             fn (Project $p): bool => '' === $search || false !== mb_stripos((string) $p->getName().' '.$p->getDescription(), $search)
         ));
-        $types  = $this->loader->getEntityTypesWithViewPermissions();
+        $types  = $this->enabledTypes($this->loader->getEntityTypesWithViewPermissions());
 
         return [
             'projects'   => array_map(function (Project $p) use ($types): array {
@@ -75,7 +77,7 @@ class ProjectTools
         $this->auth->require($context, ProjectPermissions::CAN_VIEW);
         $project = $this->project($id);
         $items   = [];
-        foreach ($this->loader->getProjectEntities($project, $this->loader->getEntityTypesWithViewPermissions()) as $type => $group) {
+        foreach ($this->loader->getProjectEntities($project, $this->enabledTypes($this->loader->getEntityTypesWithViewPermissions())) as $type => $group) {
             foreach ($group['entities'] as $entity) {
                 $items[$type][] = $this->item($entity);
             }
@@ -201,12 +203,24 @@ class ProjectTools
 
     private function type(string $type): EntityTypeConfig
     {
-        $types = $this->loader->getEntityTypesWithEditPermissions();
+        $types = $this->enabledTypes($this->loader->getEntityTypesWithEditPermissions());
         if (!isset($types[$type])) {
             throw new ToolCallException(sprintf('Unknown item type "%s" or your Mautic role may not edit it. Allowed: %s.', $type, implode(', ', array_keys($types))));
         }
 
         return $types[$type];
+    }
+
+    /**
+     * Leaves companies out of the item types while the contact tools are off.
+     *
+     * @param array<string, EntityTypeConfig> $types the item types the role of the user allows
+     *
+     * @return array<string, EntityTypeConfig> the types to offer
+     */
+    private function enabledTypes(array $types): array
+    {
+        return $this->toolGroups->isGroupEnabled('contacts') ? $types : array_diff_key($types, ['company' => true]);
     }
 
     private function project(int $id): Project

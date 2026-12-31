@@ -112,4 +112,32 @@ final class StageAndProjectTest extends FunctionalTestCase
         self::assertSame(0, $projects[$projectId]['stage'] ?? 0);
         self::assertStringContainsString('Unknown item type "contact"', $client->error('add_to_project', ['projectId' => $projectId, 'type' => 'contact', 'ids' => [self::$contactId]]));
     }
+
+    /** While the contact tools are off, a project does not show its companies, and none is added or removed. */
+    public function testProjectHidesCompaniesWithoutContactTools(): void
+    {
+        $companyId = self::mautic()->api('POST', 'companies/new', ['companyname' => 'Hidden GmbH'])['company']['id'];
+        $projectId = self::mcp(self::WRITE)->data('create_project', ['name' => 'With a company'])['id'];
+        $company   = ['projectId' => $projectId, 'type' => 'company', 'ids' => [$companyId]];
+        self::mcp(self::WRITE)->data('add_to_project', $company);
+        $itemsBefore = self::mcp(self::WRITE)->data('get_project', ['id' => $projectId])['items'];
+
+        self::mautic()->setParameters(['kopexa_mcp_tool_groups' => ['projects']]);
+        try {
+            $client      = self::mcp(self::WRITE);
+            $items       = $client->data('get_project', ['id' => $projectId])['items'];
+            $projectList = $client->data('list_projects');
+            $addError    = $client->error('add_to_project', $company);
+            $removeError = $client->error('remove_from_project', $company);
+        } finally {
+            self::mautic()->setParameters(['kopexa_mcp_tool_groups' => []]);
+        }
+
+        self::assertSame('Hidden GmbH', $itemsBefore['company'][0]['name']);
+        self::assertSame([], $items);
+        self::assertSame([], array_column($projectList['projects'], 'items', 'id')[$projectId]);
+        self::assertNotContains('company', $projectList['item_types']);
+        self::assertStringContainsString('Unknown item type "company"', $addError);
+        self::assertStringContainsString('Unknown item type "company"', $removeError);
+    }
 }

@@ -13,7 +13,7 @@ use Mautic\CoreBundle\Helper\CoreParametersHelper;
  */
 final class ToolGroups
 {
-    /** The tools of each group. Every tool that shows or changes a contact or a company is in "contacts". */
+    /** The tools of each group. Tools that show or change a contact or a company are in "contacts". The project tools leave companies out while it is off. */
     private const TOOLS = [
         'emails'    => ['list_emails', 'get_email', 'list_email_topics', 'get_email_stats', 'list_email_layouts', 'create_email_from_layout', 'update_email_layout', 'create_email_draft', 'update_email', 'send_test_email', 'publish_email', 'delete_email'],
         'segments'  => ['list_segments', 'list_segment_filter_fields', 'create_segment', 'update_segment'],
@@ -46,11 +46,23 @@ final class ToolGroups
     {
         foreach (self::TOOLS as $group => $tools) {
             if (in_array($tool, $tools, true)) {
-                return !in_array($group, $this->disabledGroups(), true);
+                return $this->isGroupEnabled($group);
             }
         }
 
         throw new \LogicException(sprintf('The tool "%s" has no group.', $tool));
+    }
+
+    /**
+     * Tells whether this Mautic offers a group.
+     *
+     * @param string $group the name of the group
+     *
+     * @return bool true when it is on
+     */
+    public function isGroupEnabled(string $group): bool
+    {
+        return !in_array($group, $this->disabledGroups(), true);
     }
 
     /**

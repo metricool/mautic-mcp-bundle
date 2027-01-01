@@ -137,6 +137,19 @@ final class CrmTest extends FunctionalTestCase
         self::assertArrayHasKey('running_campaigns', $dry['live_effects']);
     }
 
+    /** By default, a segment that a published email uses changes, and the answer names the email. */
+    public function testUpdateSegmentOfPublishedEmail(): void
+    {
+        $segmentId = self::createSegment('In use');
+        $emailId   = self::createSegmentEmail('Uses the segment', $segmentId);
+        self::publishEmail(['id' => $emailId, 'publishUp' => '2030-01-01T09:00:00+01:00']);
+
+        $updated = self::mcp(self::CONTACTS_WRITE)->data('update_segment', ['id' => $segmentId, 'name' => 'Changed']);
+
+        self::assertSame('Changed', $updated['name']);
+        self::assertSame([$emailId], array_column($updated['live_effects']['published_segment_emails'], 'id'));
+    }
+
     /** The activity of a contact is listed with its types. */
     #[Depends('testUpsertWritesCustomFieldsAndPoints')]
     public function testContactActivity(): void

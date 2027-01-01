@@ -88,6 +88,11 @@ unpublished first. Publishing it again shows the form with the new version. An
 email that was already sent, or that is part of a published campaign, can only be
 changed in Mautic. The default is `true`.
 
+With the parameter `kopexa_mcp_live_segment_edits` set to `false`,
+`update_segment` does not change a segment that a published email or campaign
+uses, also when they use it through the filters of another segment. The client
+offers a new segment instead. The default is `true`.
+
 Setup, tools and permission model: [docs/mcp.md](https://github.com/kopexa-grc/mautic-stack/blob/main/docs/mcp.md).
 
 

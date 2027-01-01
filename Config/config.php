@@ -36,6 +36,7 @@ return [
         // additionally needs the scope mcp:campaigns:live.
         'kopexa_mcp_live_campaign_edits' => true,
         'kopexa_mcp_live_email_edits'       => true,
+        'kopexa_mcp_live_segment_edits'     => true,
         'kopexa_mcp_tool_groups'            => [],
         'kopexa_mcp_publish_notice_minutes' => 0,
     ],

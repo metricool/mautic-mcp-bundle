@@ -60,8 +60,9 @@ const STEPS_SCHEMA = [
  * Exception by design: the flow of a RUNNING campaign can be edited
  * (campaign step tools), and Mautic's scheduler then executes the changed
  * steps for the contacts in it. Results carry live_effects for that.
- * update_email changes drafts and live emails; on live ones, changes
- * recipients get need mcp:emails:publish (EmailLiveEffects).
+ * update_email changes drafts and, if the instance allows it, live emails;
+ * on live ones, changes recipients get need mcp:emails:publish
+ * (EmailLiveEffects).
  */
 class WriteTools
 {
@@ -130,7 +131,7 @@ class WriteTools
     }
 
     /**
-     * Change any email: drafts as well as published or already sent ones. Omitted fields stay as they are; "" clears optional fields (topic, preheader, plainText, fromName, fromAddress, replyToAddress). Publishing is publish_email. On a LIVE email (published or sent), changes recipients get (content, sender, segments, a changed or removed topic) apply to its next sends at once and need the scope mcp:emails:publish: call with dryRun first, show the user live_effects and save only after they confirm. Renaming it or adding a topic to an email without one is always possible.
+     * Change an email: drafts, and published or already sent ones if this Mautic instance allows it. Omitted fields stay as they are; "" clears optional fields (topic, preheader, plainText, fromName, fromAddress, replyToAddress). Publishing is publish_email. On a LIVE email (published or sent), changes recipients get (content, sender, segments, a changed or removed topic) apply to its next sends at once and need the scope mcp:emails:publish: call with dryRun first, show the user live_effects and save only after they confirm. Renaming it or adding a topic to an email without one needs only mcp:write.
      *
      * @param int            $id             Email ID
      * @param string|null    $name           New internal name
@@ -169,6 +170,7 @@ class WriteTools
             throw new ToolCallException(sprintf('Email %d not found.', $id));
         }
         $this->auth->requireEntityAccess($context, $email, 'email:emails', 'edit');
+        $this->liveEffects->requireEditable($email);
         foreach (['fromAddress' => $fromAddress, 'replyToAddress' => $replyToAddress] as $field => $address) {
             if (null !== $address && '' !== trim($address) && false === filter_var(trim($address), FILTER_VALIDATE_EMAIL)) {
                 throw new ToolCallException(sprintf('%s "%s" is not an email address.', $field, $address));

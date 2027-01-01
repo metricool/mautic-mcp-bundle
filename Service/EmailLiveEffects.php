@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MauticPlugin\KopexaMcpBundle\Service;
 
 use Doctrine\DBAL\Connection;
+use Mautic\CoreBundle\Helper\CoreParametersHelper;
 use Mautic\EmailBundle\Entity\Email;
 use Mautic\EmailBundle\Model\EmailModel;
 use Mcp\Exception\ToolCallException;
@@ -17,6 +18,8 @@ use Mcp\Server\RequestContext;
  * once, so it also needs the opt-in scope mcp:emails:publish; the tools report
  * live_effects (also in a dryRun). Only the internal name and adding a topic
  * to an email without one (that only narrows its recipients) need no more.
+ * With the parameter kopexa_mcp_live_email_edits off, live emails do not
+ * change at all.
  */
 class EmailLiveEffects
 {
@@ -27,12 +30,40 @@ class EmailLiveEffects
         private readonly EmailModel $emails,
         private readonly Connection $connection,
         private readonly McpUserContext $auth,
+        private readonly CoreParametersHelper $parameters,
     ) {
     }
 
     public function isLive(Email $email): bool
     {
         return (bool) $email->getIsPublished() || $email->getSentCount(true) > 0;
+    }
+
+    /**
+     * Rejects a change to a live email when the parameter kopexa_mcp_live_email_edits is off, and says how to change it.
+     * Call before anything else looks at the change.
+     *
+     * @param Email $email the email to change
+     *
+     * @throws ToolCallException when the email is published or was already sent
+     */
+    public function requireEditable(Email $email): void
+    {
+        if (!$this->isLive($email) || $this->parameters->get('kopexa_mcp_live_email_edits', true)) {
+            return;
+        }
+        $publishedCampaigns = array_filter($this->campaignsUsing($email), fn (array $campaign): bool => $campaign['published']);
+        $isSent             = $email->getSentCount(true) > 0;
+        if (!$isSent && [] === $publishedCampaigns) {
+            throw new ToolCallException('Nothing was changed: the email is published. Ask the user if you should unpublish it (publish_email with publish: false), change it and publish it again. Published again without publishUp, it keeps its start date, and the user confirms the new version in the form.');
+        }
+
+        throw new ToolCallException(sprintf(
+            'Nothing was changed: the email %s. On this Mautic instance, only a person can change it, in Mautic: %s/s/emails/view/%d',
+            $isSent ? 'was already sent' : 'is part of a published campaign',
+            rtrim((string) $this->parameters->get('site_url'), '/'),
+            $email->getId()
+        ));
     }
 
     /**

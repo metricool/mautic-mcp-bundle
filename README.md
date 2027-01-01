@@ -82,6 +82,12 @@ email starts at least that many minutes after it is published, so there is time
 to take it back. The default is `0`, no such limit. A `publishUp` in the past is
 always rejected.
 
+With the parameter `kopexa_mcp_live_email_edits` set to `false`, `update_email`
+and `update_email_layout` change only drafts. A published email has to be
+unpublished first. Publishing it again shows the form with the new version. An
+email that was already sent, or that is part of a published campaign, can only be
+changed in Mautic. The default is `true`.
+
 Setup, tools and permission model: [docs/mcp.md](https://github.com/kopexa-grc/mautic-stack/blob/main/docs/mcp.md).
 
 

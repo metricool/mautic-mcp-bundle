@@ -116,7 +116,7 @@ class LayoutTools
     }
 
     /**
-     * Replace the content of an email with new panels in the brand theme (see list_email_layouts); optionally change subject, preview text and topic. Works on drafts and on published or already sent emails. On a LIVE email the new content goes to its next recipients at once: that needs the scope mcp:emails:publish; call with dryRun first, show the user live_effects and save only after they confirm. Other settings: update_email.
+     * Replace the content of an email with new panels in the brand theme (see list_email_layouts); optionally change subject, preview text and topic. Works on drafts, and on published or already sent emails if this Mautic instance allows it. On a LIVE email the new content goes to its next recipients at once: that needs the scope mcp:emails:publish; call with dryRun first, show the user live_effects and save only after they confirm. Other settings: update_email.
      *
      * @param list<array<string, mixed>> $panels Panels in order
      * @param string|null                $topic  New topic (name or ID, "" removes it), see list_email_topics
@@ -139,6 +139,7 @@ class LayoutTools
             throw new ToolCallException(sprintf('Email %d not found.', $id));
         }
         $this->auth->requireEntityAccess($context, $email, 'email:emails', 'edit');
+        $this->liveEffects->requireEditable($email);
         $theme    = $this->theme('' !== $theme ? $theme : (isset($this->layouts->all()[(string) $email->getTemplate()]) ? (string) $email->getTemplate() : ''));
         $rendered = $this->layouts->render($theme, $panels);
         $topicPlan = null === $topic ? null : $this->topics->plan($email, $topic);

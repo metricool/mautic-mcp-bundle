@@ -29,7 +29,7 @@ use MauticPlugin\KopexaMcpBundle\Service\McpUserContext;
  */
 class EmailLifecycleTools
 {
-    private const EMAIL_CHANGED = 'Nothing was published: the email changed after the form was shown. Call publish_email again to show the user the new form.';
+    private const OUTDATED_FORM = 'Nothing was published: the email, its start or its campaigns changed after the form was shown. Call publish_email again to show the user the new form.';
 
     public function __construct(
         private readonly McpUserContext $auth,
@@ -53,24 +53,22 @@ class EmailLifecycleTools
         $email = $this->email($id);
         $this->auth->requireEntityAccess($context, $email, 'email:emails', 'publish');
 
-        $start = null;
+        $requestedStart = null;
         if (null !== $publishUp && '' !== trim($publishUp)) {
             if (!$publish) {
                 throw new ToolCallException('publishUp only applies when publishing.');
             }
             try {
-                $start = new \DateTime($publishUp, $this->timeZone($context));
+                $requestedStart = new \DateTime($publishUp, $this->timeZone($context));
             } catch (\Exception) {
                 throw new ToolCallException(sprintf('publishUp "%s" is not a date and time (ISO 8601).', $publishUp));
             }
         }
-        $formName = sprintf('publish_%d_%d_%s', $id, $email->getRevision(), $start?->getTimestamp() ?? 'no_date');
+        $start = null;
         if ($publish) {
-            if (!$this->form->isAnswered($context)) {
-                $this->requireLaterStart($email, $start);
-            }
+            $this->requireLaterStart($email, $requestedStart);
             $this->requireMarketingRules($email);
-            $start ??= $this->defaultStart($email);
+            $start = $requestedStart ?? $this->defaultStart($email);
         }
 
         $result = [
@@ -92,14 +90,16 @@ class EmailLifecycleTools
             if (!$this->form->isSupported($context)) {
                 return ['message' => 'Nothing was published: this app cannot show the form that asks the user. The user can publish the email in Mautic, at "url".'] + $result;
             }
+            $formName = $this->formName($email, $email->getRevision(), $start);
             if ($this->form->isOutdated($context, $formName)) {
-                throw new ToolCallException(self::EMAIL_CHANGED);
+                throw new ToolCallException(self::OUTDATED_FORM);
             }
             if (!$this->form->isConfirmed($context, $formName, $this->formMessage($context, $email, $start, $result['live_effects']), 'Publish this email')) {
                 return ['message' => 'Nothing was published: the user did not tick the box and send the form. Ask the user before you try again. The user can also publish the email in Mautic, at "url".'] + $result;
             }
-            if ($email->getRevision() !== $this->savedRevision($id)) {
-                throw new ToolCallException(self::EMAIL_CHANGED);
+            $this->requireLaterStart($email, $requestedStart);
+            if ($formName !== $this->formName($email, $this->savedRevision($id), $start)) {
+                throw new ToolCallException(self::OUTDATED_FORM);
             }
         }
 
@@ -163,7 +163,8 @@ class EmailLifecycleTools
 
     /**
      * Rejects a start date in the past. With the parameter kopexa_mcp_publish_notice_minutes, a segment email also has to
-     * start at least that many minutes later, so there is time to take it back.
+     * start at least that many minutes later, so there is time to take it back. Checked before the form is shown and again
+     * after the answer, because time passes in between.
      *
      * @param Email                   $email          the email
      * @param \DateTimeInterface|null $requestedStart the date asked for, or null to keep the date of the email
@@ -179,7 +180,7 @@ class EmailLifecycleTools
         $noticeMinutes = (int) $this->parameters->get('kopexa_mcp_publish_notice_minutes', 0);
         $startDate     = $requestedStart ?? $email->getPublishUp() ?? $now;
         if ($noticeMinutes > 0 && 'list' === $email->getEmailType() && $startDate < $now->modify(sprintf('+%d minutes', $noticeMinutes))) {
-            throw new ToolCallException(sprintf('On this Mautic instance, a segment email starts at least %d minutes after it is published. Set publishUp to a later time.', $noticeMinutes));
+            throw new ToolCallException(sprintf('On this Mautic instance, a segment email starts at least %d minutes after it is published. Set publishUp a few minutes later than that: the user also needs time to answer the form.', $noticeMinutes));
         }
     }
 
@@ -205,6 +206,26 @@ class EmailLifecycleTools
         if ($email->getSendToDnc()) {
             throw new ToolCallException('The segment email also goes to people who unsubscribed ("Send to unsubscribed contacts" is on). Only a person can publish it, in Mautic.');
         }
+    }
+
+    /**
+     * Returns the name of the form. It is another one when the email, its start or the published campaigns that send it
+     * change, so an answer counts only for what the user saw. The number of people is not part of it: a segment can grow
+     * until the start.
+     *
+     * @param Email          $email    the email
+     * @param int|null       $revision its revision, or null when it was deleted
+     * @param \DateTime|null $start    the new start date, or null to keep the date of the email
+     *
+     * @return string the name
+     */
+    private function formName(Email $email, ?int $revision, ?\DateTime $start): string
+    {
+        $startDate = $start ?? $email->getPublishUp();
+        $campaigns = array_filter($this->campaignsUsing($email), fn (array $campaign): bool => $campaign['published']);
+        $nameParts = [$revision, $startDate > new \DateTime() ? $startDate->getTimestamp() : 'now', ...array_column($campaigns, 'id')];
+
+        return sprintf('publish_%d_%s', $email->getId(), hash('xxh128', implode('_', $nameParts)));
     }
 
     /**

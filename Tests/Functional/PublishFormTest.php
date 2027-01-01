@@ -12,7 +12,8 @@ use PHPUnit\Framework\Attributes\TestWith;
  */
 final class PublishFormTest extends FunctionalTestCase
 {
-    private const START = '2030-01-01T09:00:00+01:00';
+    private const START          = '2030-01-01T09:00:00+01:00';
+    private const CHANGED_ERROR = 'Nothing was published: the email, its start or its campaigns changed after the form was shown.';
 
     private static int $segmentId;
 
@@ -53,10 +54,9 @@ final class PublishFormTest extends FunctionalTestCase
     public function testFormOfTemplateEmail(): void
     {
         $id      = self::createEmailDraft(['name' => 'Form template']);
-        $steps   = [['key' => 'mail', 'type' => 'email.send', 'properties' => ['email' => $id, 'email_type' => 'marketing']]];
         $draftId = self::mcp(self::WRITE)->data('create_campaign_draft', ['name' => 'Draft campaign', 'segmentIds' => [self::$segmentId]])['id'];
-        self::mcp(self::WRITE)->data('set_campaign_steps', ['id' => $draftId, 'steps' => $steps]);
-        self::startCampaign('Form campaign', self::$segmentId, $steps);
+        self::mcp(self::WRITE)->data('set_campaign_steps', ['id' => $draftId, 'steps' => self::sendSteps($id)]);
+        self::startCampaign('Form campaign', self::$segmentId, self::sendSteps($id));
 
         self::assertSame(
             'Publish this email? Start: now. Published campaigns that use it send it to contacts reaching that step. Name: "Form template". Subject: "x". Published campaigns: "Form campaign".',
@@ -128,9 +128,62 @@ final class PublishFormTest extends FunctionalTestCase
 
         $error = self::mcp(self::EMAILS_LIVE)->callWithForms('publish_email', $arguments, $answers)->error();
 
-        self::assertStringStartsWith('Nothing was published: the email changed', $error);
+        self::assertStringStartsWith(self::CHANGED_ERROR, $error);
         self::assertFalse(self::email($id)['isPublished']);
         self::assertStringContainsString('Subject: "Changed subject".', self::form($arguments)['message']);
+    }
+
+    /** An answer does not count when another campaign sends the email since the form was shown. The next form names it. */
+    public function testCampaignStartedWhileFormIsOpen(): void
+    {
+        $arguments = ['id' => self::createEmailDraft(['name' => 'Used later'])];
+        $answers   = self::answers($arguments);
+        $error     = self::mcpWithForms()->callWithOpenForm('publish_email', $arguments, static function () use ($arguments): array {
+            self::startCampaign('Later campaign', self::$segmentId, self::sendSteps($arguments['id']));
+
+            return ['result' => self::CONFIRMATION];
+        })->error();
+
+        self::assertStringStartsWith(self::CHANGED_ERROR, $error);
+        self::assertStringStartsWith(self::CHANGED_ERROR, self::mcp(self::EMAILS_LIVE)->callWithForms('publish_email', $arguments, $answers)->error());
+        self::assertFalse(self::email($arguments['id'])['isPublished']);
+        self::assertStringContainsString('Published campaigns: "Later campaign".', self::form($arguments)['message']);
+    }
+
+    /** An answer does not count when the start passes before it: the email would go out at once. */
+    public function testStartPassesWhileFormIsOpen(): void
+    {
+        $id      = self::createSegmentEmail('Date asked for', self::$segmentId);
+        $datedId = self::createSegmentEmail('Date of the email', self::$segmentId);
+        $client  = self::mcp(self::EMAILS_LIVE);
+        $session = self::mcpWithForms();
+
+        $startTime = time() + 5;
+        $arguments = ['id' => $id, 'publishUp' => date(DATE_ATOM, $startTime)];
+        self::mautic()->execute('UPDATE emails SET publish_up = ? WHERE id = ?', gmdate('Y-m-d H:i:s', $startTime), $datedId);
+        $answers      = self::answers($arguments);
+        $datedAnswers = self::answers(['id' => $datedId]);
+        $sessionError = $session->callWithOpenForm('publish_email', $arguments, self::confirmationAfter($startTime))->error();
+
+        self::assertStringContainsString('is in the past.', $sessionError);
+        self::assertStringContainsString('is in the past.', $client->callWithForms('publish_email', $arguments, $answers)->error());
+        self::assertStringStartsWith(self::CHANGED_ERROR, $client->callWithForms('publish_email', ['id' => $datedId], $datedAnswers)->error());
+        self::assertFalse(self::email($id)['isPublished']);
+        self::assertFalse(self::email($datedId)['isPublished']);
+    }
+
+    /** An answer still counts when somebody joins the segment after the form was shown. */
+    public function testNewContactKeepsAnswer(): void
+    {
+        $segmentId = self::createSegment('Growing segment');
+        $arguments = ['id' => self::createSegmentEmail('Growing', $segmentId), 'publishUp' => self::START];
+        $answers   = self::answers($arguments);
+        self::addToSegment($segmentId, self::createContact(['email' => 'growing@example.com']));
+
+        $published = self::mcp(self::EMAILS_LIVE)->callWithForms('publish_email', $arguments, $answers)->data();
+
+        self::assertSame('Published.', $published['message']);
+        self::assertSame(1, $published['live_effects']['recipients']);
     }
 
     /** An answer counts only for the email and the date the form showed. */
@@ -142,7 +195,7 @@ final class PublishFormTest extends FunctionalTestCase
 
         foreach ([['id' => $id, 'publishUp' => '2029-01-01T09:00:00+01:00'], ['id' => $id], ['id' => $otherId, 'publishUp' => self::START]] as $arguments) {
             self::assertStringStartsWith(
-                'Nothing was published: the email changed',
+                self::CHANGED_ERROR,
                 self::mcp(self::EMAILS_LIVE)->callWithForms('publish_email', $arguments, $answers)->error()
             );
         }
@@ -176,7 +229,7 @@ final class PublishFormTest extends FunctionalTestCase
             return ['result' => self::CONFIRMATION];
         })->error();
 
-        self::assertStringStartsWith('Nothing was published: the email changed', $error);
+        self::assertStringStartsWith(self::CHANGED_ERROR, $error);
         self::assertFalse(self::email($id)['isPublished']);
     }
 
@@ -214,7 +267,10 @@ final class PublishFormTest extends FunctionalTestCase
         self::assertFalse(self::email($id)['isPublished']);
     }
 
-    /** With a notice period, a segment email starts at least that many minutes later. A template email does not wait. */
+    /**
+     * With a notice period, a segment email starts at least that many minutes after the answer. A template email does not
+     * wait.
+     */
     public function testNoticePeriod(): void
     {
         $id         = self::createSegmentEmail('Notice', self::$segmentId);
@@ -224,17 +280,22 @@ final class PublishFormTest extends FunctionalTestCase
         self::mautic()->setParameters(['kopexa_mcp_publish_notice_minutes' => 30]);
         try {
             $client   = self::mcp(self::EMAILS_LIVE);
-            $error    = 'On this Mautic instance, a segment email starts at least 30 minutes after it is published. Set publishUp to a later time.';
+            $session  = self::mcpWithForms();
+            $error    = 'On this Mautic instance, a segment email starts at least 30 minutes after it is published. Set publishUp a few minutes later than that: the user also needs time to answer the form.';
             $tooEarly = ['id' => $id, 'publishUp' => date(DATE_ATOM, time() + 29 * 60)];
             self::assertSame($error, $client->callWithForms('publish_email', $tooEarly)->error());
             self::assertSame($error, $client->callWithForms('publish_email', ['id' => $id])->error());
             self::assertSame($error, $client->callWithForms('publish_email', ['id' => $startedId])->error());
             self::assertSame('Published.', self::publishEmail(['id' => $templateId])['message']);
 
-            $inTime  = ['id' => $id, 'publishUp' => date(DATE_ATOM, time() + 30 * 60 + 3)];
-            $answers = self::answers($inTime);
-            sleep(4);
-            self::assertSame('Published.', $client->callWithForms('publish_email', $inTime, $answers)->data()['message']);
+            $lastMoment = time() + 5;
+            $tooLate    = ['id' => $id, 'publishUp' => date(DATE_ATOM, $lastMoment + 30 * 60)];
+            $answers    = self::answers($tooLate);
+            self::assertSame($error, $session->callWithOpenForm('publish_email', $tooLate, self::confirmationAfter($lastMoment))->error());
+            self::assertSame($error, $client->callWithForms('publish_email', $tooLate, $answers)->error());
+            self::assertFalse(self::email($id)['isPublished']);
+
+            self::assertSame('Published.', self::publishEmail(['id' => $id, 'publishUp' => date(DATE_ATOM, time() + 40 * 60)])['message']);
         } finally {
             self::mautic()->setParameters(['kopexa_mcp_publish_notice_minutes' => 0]);
         }
@@ -288,6 +349,34 @@ final class PublishFormTest extends FunctionalTestCase
         self::assertCount(1, $forms);
 
         return reset($forms);
+    }
+
+    /**
+     * Returns the answer of a user who ticks the box too late, for callWithOpenForm().
+     *
+     * @param int $time the moment that has to pass first
+     *
+     * @return callable(): array<string, mixed> waits and returns the answer
+     */
+    private static function confirmationAfter(int $time): callable
+    {
+        return static function () use ($time): array {
+            time_sleep_until($time + 1);
+
+            return ['result' => self::CONFIRMATION];
+        };
+    }
+
+    /**
+     * Returns the steps of a campaign that sends one email.
+     *
+     * @param int $emailId the email
+     *
+     * @return list<array<string, mixed>> the steps
+     */
+    private static function sendSteps(int $emailId): array
+    {
+        return [['key' => 'mail', 'type' => 'email.send', 'properties' => ['email' => $emailId, 'email_type' => 'marketing']]];
     }
 
     /**

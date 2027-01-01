@@ -35,19 +35,7 @@ final class ConfirmationForm
     }
 
     /**
-     * Tells whether the client sent the call again after a form.
-     *
-     * @param RequestContext $context the request
-     *
-     * @return bool true for the second call
-     */
-    public function isAnswered(RequestContext $context): bool
-    {
-        return null !== $context->getInputContext();
-    }
-
-    /**
-     * Tells whether an answer in the request belongs to another form than this one.
+     * Tells whether the client sent the call again with an answer that belongs to another form than this one.
      *
      * @param RequestContext $context the request
      * @param string         $name    the name of this form
@@ -56,7 +44,9 @@ final class ConfirmationForm
      */
     public function isOutdated(RequestContext $context, string $name): bool
     {
-        return $this->isAnswered($context) && !$context->getInputContext()->has($name);
+        $answers = $context->getInputContext();
+
+        return null !== $answers && !$answers->has($name);
     }
 
     /**

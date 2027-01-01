@@ -171,7 +171,10 @@ final class EmailLifecycleTest extends FunctionalTestCase
         self::assertSame(0, self::sentCountAfterBroadcast($id));
     }
 
-    /** The dry run counts the people the email reaches with its new start date, not with the one it had. */
+    /**
+     * The dry run counts the people the email reaches with its new start date, not with the one it had. The new date is then
+     * moved to the past, as if it had come.
+     */
     public function testRecipientsFollowTheNewDate(): void
     {
         $segmentId = self::createSegmentWithOldMember('Second start');
@@ -184,10 +187,10 @@ final class EmailLifecycleTest extends FunctionalTestCase
         self::assertSame(1, self::sentCountAfterBroadcast($id));
         self::assertSame(0, self::recipientCount($id));
 
-        $newStart = date(DATE_ATOM, time() + 5);
+        $newStart = '2030-01-01T09:00:00+01:00';
         self::assertSame(1, self::recipientCount($id, $newStart));
         self::publishEmail(['id' => $id, 'publishUp' => $newStart]);
-        sleep(5);
+        self::mautic()->execute('UPDATE emails SET publish_up = ? WHERE id = ?', '2026-08-01 07:00:00', $id);
         self::assertSame(2, self::sentCountAfterBroadcast($id));
     }
 

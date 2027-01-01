@@ -123,6 +123,8 @@ final class McpClient
      * @param callable(array<string, mixed>): array<string, mixed> $answer    gets the form and returns the "result" or the "error" to answer with
      *
      * @return ToolResponse the answer of the tool
+     *
+     * @throws \RuntimeException when the call shows no form
      */
     public function callWithOpenForm(string $tool, array $arguments, callable $answer): ToolResponse
     {
@@ -139,6 +141,9 @@ final class McpClient
                     'json'    => ['jsonrpc' => '2.0', 'id' => $request['id']] + $answer($request['params']),
                 ])->getStatusCode();
             }
+        }
+        if (!$isAnswered) {
+            throw new \RuntimeException('The tool call shows no form: '.$events);
         }
 
         return self::toolResponse($response);

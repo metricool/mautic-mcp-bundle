@@ -102,7 +102,7 @@ final class EmailLockTest extends FunctionalTestCase
         self::assertSame('x', self::email($id)['subject']);
     }
 
-    /** An email of a published campaign is not unpublished for a change: the campaign would go on without it. */
+    /** An email of a published campaign does not change, also when it is unpublished: the campaign would go on without it. */
     public function testEmailOfPublishedCampaignDoesNotChange(): void
     {
         $id         = self::createEmailDraft(['name' => 'In campaign']);
@@ -116,9 +116,12 @@ final class EmailLockTest extends FunctionalTestCase
         self::publish('campaigns', $campaignId);
 
         $error = $client->error('update_email', ['id' => $id, 'subject' => 'Changed']);
+        $client->data('publish_email', ['id' => $id, 'publish' => false]);
+        $unpublishedError = $client->error('update_email', ['id' => $id, 'subject' => 'Changed']);
 
         self::assertStringStartsWith(self::PUBLISHED_ERROR, $draftCampaignError);
         self::assertStringStartsWith('Nothing was changed: the email is part of a published campaign. On this Mautic instance, only a person can change it, in Mautic: ', $error);
+        self::assertSame($error, $unpublishedError);
         self::assertSame('x', self::email($id)['subject']);
     }
 }

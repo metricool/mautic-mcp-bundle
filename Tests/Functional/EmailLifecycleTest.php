@@ -190,6 +190,7 @@ final class EmailLifecycleTest extends FunctionalTestCase
         $newStart = '2030-01-01T09:00:00+01:00';
         self::assertSame(1, self::recipientCount($id, $newStart));
         self::publishEmail(['id' => $id, 'publishUp' => $newStart]);
+        self::assertSame(['is_published' => 1, 'publish_up' => '2030-01-01 08:00:00'], self::publication($id));
         self::mautic()->execute('UPDATE emails SET publish_up = ? WHERE id = ?', '2026-08-01 07:00:00', $id);
         self::assertSame(2, self::sentCountAfterBroadcast($id));
     }

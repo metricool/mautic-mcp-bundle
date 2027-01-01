@@ -15,6 +15,9 @@ final class PublishFormTest extends FunctionalTestCase
     private const START          = '2030-01-01T09:00:00+01:00';
     private const CHANGED_ERROR = 'Nothing was published: the email, its start or its campaigns changed after the form was shown.';
 
+    /** How long a test has to open its forms before the start passes. */
+    private const SECONDS_TO_OPEN_FORMS = 10;
+
     private static int $segmentId;
 
     /** Creates a segment with one contact. */
@@ -150,6 +153,24 @@ final class PublishFormTest extends FunctionalTestCase
         self::assertStringContainsString('Published campaigns: "Later campaign".', self::form($arguments)['message']);
     }
 
+    /** An answer does not count when a campaign the form named has another name since then. */
+    public function testCampaignRenamedWhileFormIsOpen(): void
+    {
+        $arguments  = ['id' => self::createEmailDraft(['name' => 'Renamed campaign'])];
+        $campaignId = self::startCampaign('First name', self::$segmentId, self::sendSteps($arguments['id']));
+        $answers    = self::answers($arguments);
+        $error      = self::mcpWithForms()->callWithOpenForm('publish_email', $arguments, static function () use ($campaignId): array {
+            self::mautic()->api('PATCH', sprintf('campaigns/%d/edit', $campaignId), ['name' => 'Second name']);
+
+            return ['result' => self::CONFIRMATION];
+        })->error();
+
+        self::assertStringStartsWith(self::CHANGED_ERROR, $error);
+        self::assertStringStartsWith(self::CHANGED_ERROR, self::mcp(self::EMAILS_LIVE)->callWithForms('publish_email', $arguments, $answers)->error());
+        self::assertFalse(self::email($arguments['id'])['isPublished']);
+        self::assertStringContainsString('Published campaigns: "Second name".', self::form($arguments)['message']);
+    }
+
     /** An answer does not count when the start passes before it: the email would go out at once. */
     public function testStartPassesWhileFormIsOpen(): void
     {
@@ -158,7 +179,7 @@ final class PublishFormTest extends FunctionalTestCase
         $client  = self::mcp(self::EMAILS_LIVE);
         $session = self::mcpWithForms();
 
-        $startTime = time() + 5;
+        $startTime = time() + self::SECONDS_TO_OPEN_FORMS;
         $arguments = ['id' => $id, 'publishUp' => date(DATE_ATOM, $startTime)];
         self::mautic()->execute('UPDATE emails SET publish_up = ? WHERE id = ?', gmdate('Y-m-d H:i:s', $startTime), $datedId);
         $answers      = self::answers($arguments);
@@ -288,7 +309,7 @@ final class PublishFormTest extends FunctionalTestCase
             self::assertSame($error, $client->callWithForms('publish_email', ['id' => $startedId])->error());
             self::assertSame('Published.', self::publishEmail(['id' => $templateId])['message']);
 
-            $lastMoment = time() + 5;
+            $lastMoment = time() + self::SECONDS_TO_OPEN_FORMS;
             $tooLate    = ['id' => $id, 'publishUp' => date(DATE_ATOM, $lastMoment + 30 * 60)];
             $answers    = self::answers($tooLate);
             self::assertSame($error, $session->callWithOpenForm('publish_email', $tooLate, self::confirmationAfter($lastMoment))->error());

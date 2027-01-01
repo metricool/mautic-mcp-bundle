@@ -71,12 +71,13 @@ class EmailLifecycleTools
             $start = $requestedStart ?? $this->defaultStart($email);
         }
 
-        $result = [
+        $campaigns = $this->campaignsUsing($email);
+        $result    = [
             'id'           => $email->getId(),
             'name'         => $email->getName(),
             'type'         => 'list' === $email->getEmailType() ? 'segment' : 'template',
             'published'    => (bool) $email->getIsPublished(),
-            'live_effects' => $this->effects($email, $publish, $start),
+            'live_effects' => $this->effects($email, $campaigns, $publish, $start),
             'url'          => $this->url($email),
         ] + $this->topics->describe($email);
 
@@ -90,7 +91,7 @@ class EmailLifecycleTools
             if (!$this->form->isSupported($context)) {
                 return ['message' => 'Nothing was published: this app cannot show the form that asks the user. The user can publish the email in Mautic, at "url".'] + $result;
             }
-            $formName = $this->formName($email, $email->getRevision(), $start);
+            $formName = $this->formName($email, $email->getRevision(), $start, $campaigns);
             if ($this->form->isOutdated($context, $formName)) {
                 throw new ToolCallException(self::OUTDATED_FORM);
             }
@@ -98,7 +99,7 @@ class EmailLifecycleTools
                 return ['message' => 'Nothing was published: the user did not tick the box and send the form. Ask the user before you try again. The user can also publish the email in Mautic, at "url".'] + $result;
             }
             $this->requireLaterStart($email, $requestedStart);
-            if ($formName !== $this->formName($email, $this->savedRevision($id), $start)) {
+            if ($formName !== $this->formName($email, $this->savedRevision($id), $start, $this->campaignsUsing($email))) {
                 throw new ToolCallException(self::OUTDATED_FORM);
             }
         }
@@ -213,19 +214,20 @@ class EmailLifecycleTools
      * change, so an answer counts only for what the user saw. The number of people is not part of it: a segment can grow
      * until the start.
      *
-     * @param Email          $email    the email
-     * @param int|null       $revision its revision, or null when it was deleted
-     * @param \DateTime|null $start    the new start date, or null to keep the date of the email
+     * @param Email                                               $email     the email
+     * @param int|null                                            $revision  its revision, or null when it was deleted
+     * @param \DateTime|null                                      $start     the new start date, or null to keep the date of the email
+     * @param list<array{id: int, name: string, published: bool}> $campaigns the campaigns with a step sending it
      *
      * @return string the name
      */
-    private function formName(Email $email, ?int $revision, ?\DateTime $start): string
+    private function formName(Email $email, ?int $revision, ?\DateTime $start, array $campaigns): string
     {
-        $startDate = $start ?? $email->getPublishUp();
-        $campaigns = array_filter($this->campaignsUsing($email), fn (array $campaign): bool => $campaign['published']);
-        $nameParts = [$revision, $startDate > new \DateTime() ? $startDate->getTimestamp() : 'now', ...array_column($campaigns, 'id')];
+        $startDate          = $start ?? $email->getPublishUp();
+        $publishedCampaigns = array_filter($campaigns, fn (array $campaign): bool => $campaign['published']);
+        $nameParts          = [$revision, $startDate > new \DateTime() ? $startDate->getTimestamp() : 'now', array_column($publishedCampaigns, 'name', 'id')];
 
-        return sprintf('publish_%d_%s', $email->getId(), hash('xxh128', implode('_', $nameParts)));
+        return sprintf('publish_%d_%s', $email->getId(), hash('xxh128', serialize($nameParts)));
     }
 
     /**
@@ -295,10 +297,18 @@ class EmailLifecycleTools
         return $row['revision'] ?? null;
     }
 
-    /** @return array<string, mixed> */
-    private function effects(Email $email, bool $publish, ?\DateTime $start): array
+    /**
+     * Returns what publishing an email does, or what taking it back does.
+     *
+     * @param Email                                               $email     the email
+     * @param list<array{id: int, name: string, published: bool}> $campaigns the campaigns with a step sending it
+     * @param bool                                                $publish   true to publish it, false to take it back
+     * @param \DateTime|null                                      $start     the new start date, or null to keep the date of the email
+     *
+     * @return array<string, mixed> the live_effects
+     */
+    private function effects(Email $email, array $campaigns, bool $publish, ?\DateTime $start): array
     {
-        $campaigns = $this->campaignsUsing($email);
         if (!$publish) {
             return [
                 'campaigns' => $campaigns,

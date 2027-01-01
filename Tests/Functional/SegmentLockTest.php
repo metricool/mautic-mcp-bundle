@@ -131,6 +131,33 @@ final class SegmentLockTest extends FunctionalTestCase
         self::assertSame('Changed', self::savedSegment($baseId)['name']);
     }
 
+    /** The answer has no name of an email or campaign that the user may not see. */
+    public function testHiddenEmailAndCampaignAreNotNamed(): void
+    {
+        $campaignSegmentId = self::createSegment('Of a hidden campaign');
+        $stepSegmentId     = self::createSegment('Checked by a hidden campaign');
+        $campaignId        = self::mcp(self::WRITE)->data('create_campaign_draft', ['name' => 'Hidden', 'segmentIds' => [$campaignSegmentId]])['id'];
+        self::mcp(self::WRITE)->data('set_campaign_steps', ['id' => $campaignId, 'steps' => [
+            ['key' => 'is_member', 'type' => 'lead.segments', 'properties' => ['segments' => [$stepSegmentId]]],
+        ]]);
+        self::publish('campaigns', $campaignId);
+        $editor = self::mcpWithRole([
+            'kopexa_mcp:tools'   => ['segments'],
+            'lead:lists'         => ['viewother', 'editother'],
+            'email:emails'       => ['viewown'],
+            'campaign:campaigns' => ['viewown'],
+        ], self::CONTACTS_WRITE);
+
+        $errors = array_map(
+            static fn (int $segmentId): string => $editor->error('update_segment', ['id' => $segmentId, 'name' => 'Changed']),
+            [self::$usedSegmentId, $campaignSegmentId, $stepSegmentId]
+        );
+
+        self::assertStringStartsWith('Nothing was changed: a published email uses this segment, ', $errors[0]);
+        self::assertStringStartsWith('Nothing was changed: a published campaign uses this segment, ', $errors[1]);
+        self::assertStringStartsWith('Nothing was changed: a published campaign uses this segment, ', $errors[2]);
+    }
+
     /** A segment whose filters use the segment of a published email changes: the email does not use it. */
     public function testSegmentWithFilterOnUsedSegmentChanges(): void
     {

@@ -135,6 +135,19 @@ class McpUserContext
         return !$this->security->checkPermissionExists("{$base}:viewother") || $this->security->isGranted("{$base}:viewother");
     }
 
+    /**
+     * Tells whether the user of the current request may see an item, as in the Mautic API.
+     *
+     * @param string $base      the permission of the item, such as "email:emails"
+     * @param int    $creatorId the user who created the item, or 0 when unknown
+     *
+     * @return bool true when the role allows it
+     */
+    public function canView(string $base, int $creatorId): bool
+    {
+        return $this->security->hasEntityAccess("{$base}:viewown", "{$base}:viewother", $creatorId);
+    }
+
     /** @param array<string, mixed> $details */
     public function audit(string $object, int|string $objectId, string $action, array $details = []): void
     {

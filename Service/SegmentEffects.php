@@ -26,6 +26,7 @@ class SegmentEffects
         private readonly Connection $connection,
         private readonly EntityManagerInterface $em,
         private readonly CoreParametersHelper $parameters,
+        private readonly McpUserContext $auth,
     ) {
     }
 
@@ -42,17 +43,15 @@ class SegmentEffects
         if ($this->parameters->get('kopexa_mcp_live_segment_edits', true)) {
             return;
         }
-        $segmentIds   = $this->dependentSegmentIds((int) $segment->getId());
-        $emailName    = $this->publishedEmailName($segmentIds);
-        $campaignName = $this->publishedCampaignName($segmentIds);
-        if (null === $emailName && null === $campaignName) {
+        $segmentIds = $this->dependentSegmentIds((int) $segment->getId());
+        $itemText   = $this->publishedEmailText($segmentIds) ?? $this->publishedCampaignText($segmentIds);
+        if (null === $itemText) {
             return;
         }
 
         throw new ToolCallException(sprintf(
-            'Nothing was changed: the published %s "%s" uses this segment, directly or through another segment. Offer the user a new segment instead (create_segment). On this Mautic instance, only a person can change this one, in Mautic: %s/s/segments/view/%d',
-            null !== $emailName ? 'email' : 'campaign',
-            $emailName ?? $campaignName,
+            'Nothing was changed: %s uses this segment, directly or through another segment. Offer the user a new segment instead (create_segment). On this Mautic instance, only a person can change this one, in Mautic: %s/s/segments/view/%d',
+            $itemText,
             rtrim((string) $this->parameters->get('site_url'), '/'),
             $segment->getId()
         ));
@@ -91,54 +90,68 @@ class SegmentEffects
     }
 
     /**
-     * Returns the name of the newest published email that goes to one of these segments or leaves one out.
+     * Returns a text for the newest published email that goes to one of these segments or leaves one out.
      *
      * @param list<int> $segmentIds the segments
      *
-     * @return string|null the name, or null when there is no such email
+     * @return string|null the text, or null when there is no such email
      */
-    private function publishedEmailName(array $segmentIds): ?string
+    private function publishedEmailText(array $segmentIds): ?string
     {
-        $rows = $this->em->createQuery(sprintf(
-            'SELECT DISTINCT email.id, email.name FROM %s email LEFT JOIN email.lists included LEFT JOIN email.excludedLists excluded
+        $emails = $this->em->createQuery(sprintf(
+            'SELECT DISTINCT email.id, email.name, email.createdBy FROM %s email LEFT JOIN email.lists included LEFT JOIN email.excludedLists excluded
              WHERE email.isPublished = true AND (included.id IN (:segmentIds) OR excluded.id IN (:segmentIds)) ORDER BY email.id DESC',
             Email::class
         ))->setParameter('segmentIds', $segmentIds)->setMaxResults(1)->getArrayResult();
 
-        return $rows[0]['name'] ?? null;
+        return [] !== $emails ? $this->itemText('email', 'email:emails', $emails[0]) : null;
     }
 
     /**
-     * Returns the name of a published campaign that takes its contacts from one of these segments, or has a step that
+     * Returns a text for a published campaign that takes its contacts from one of these segments, or has a step that
      * checks if a contact is in one.
      *
      * @param list<int> $segmentIds the segments
      *
-     * @return string|null the name, or null when there is no such campaign
+     * @return string|null the text, or null when there is no such campaign
      */
-    private function publishedCampaignName(array $segmentIds): ?string
+    private function publishedCampaignText(array $segmentIds): ?string
     {
         $campaigns = $this->em->createQuery(sprintf(
-            'SELECT DISTINCT campaign.id, campaign.name FROM %s campaign JOIN campaign.lists source
+            'SELECT DISTINCT campaign.id, campaign.name, campaign.createdBy FROM %s campaign JOIN campaign.lists source
              WHERE campaign.isPublished = true AND campaign.deleted IS NULL AND source.id IN (:segmentIds) ORDER BY campaign.id DESC',
             Campaign::class
         ))->setParameter('segmentIds', $segmentIds)->setMaxResults(1)->getArrayResult();
         if ([] !== $campaigns) {
-            return $campaigns[0]['name'];
+            return $this->itemText('campaign', 'campaign:campaigns', $campaigns[0]);
         }
 
         $conditions = $this->em->createQuery(sprintf(
-            "SELECT campaign.name, step.properties FROM %s step JOIN step.campaign campaign
+            "SELECT campaign.name, campaign.createdBy, step.properties FROM %s step JOIN step.campaign campaign
              WHERE step.type = 'lead.segments' AND step.deleted IS NULL AND campaign.isPublished = true AND campaign.deleted IS NULL",
             Event::class
         ))->getArrayResult();
         foreach ($conditions as $condition) {
             if ([] !== array_intersect($segmentIds, (array) ($condition['properties']['segments'] ?? []))) {
-                return $condition['name'];
+                return $this->itemText('campaign', 'campaign:campaigns', $condition);
             }
         }
 
         return null;
+    }
+
+    /**
+     * Returns a text for a published email or campaign, with its name only when the user may see it.
+     *
+     * @param string               $type the type, such as "email"
+     * @param string               $base its permission, such as "email:emails"
+     * @param array<string, mixed> $item its name and createdBy
+     *
+     * @return string the text, such as: the published email "Newsletter"
+     */
+    private function itemText(string $type, string $base, array $item): string
+    {
+        return $this->auth->canView($base, (int) $item['createdBy']) ? sprintf('the published %s "%s"', $type, $item['name']) : 'a published '.$type;
     }
 
     /**

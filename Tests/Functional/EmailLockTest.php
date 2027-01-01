@@ -118,10 +118,11 @@ final class EmailLockTest extends FunctionalTestCase
         $error = $client->error('update_email', ['id' => $id, 'subject' => 'Changed']);
         $client->data('publish_email', ['id' => $id, 'publish' => false]);
         $unpublishedError = $client->error('update_email', ['id' => $id, 'subject' => 'Changed']);
+        $email            = self::email($id);
 
         self::assertStringStartsWith(self::PUBLISHED_ERROR, $draftCampaignError);
         self::assertStringStartsWith('Nothing was changed: the email is part of a published campaign. On this Mautic instance, only a person can change it, in Mautic: ', $error);
         self::assertSame($error, $unpublishedError);
-        self::assertSame('x', self::email($id)['subject']);
+        self::assertSame(['x', false], [$email['subject'], $email['isPublished']]);
     }
 }

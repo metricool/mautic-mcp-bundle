@@ -79,7 +79,7 @@ in Mautic. Dates are in the time zone of the user.
 
 With the parameter `kopexa_mcp_publish_notice_minutes`, e.g. `30`, a segment
 email starts at least that many minutes after it is published, so there is time
-to take it back. The default is `0`, no such limit. A start date in the past is
+to take it back. The default is `0`, no such limit. A `publishUp` in the past is
 always rejected.
 
 Setup, tools and permission model: [docs/mcp.md](https://github.com/kopexa-grc/mautic-stack/blob/main/docs/mcp.md).

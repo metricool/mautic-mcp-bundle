@@ -17,6 +17,9 @@ abstract class FunctionalTestCase extends TestCase
     protected const CAMPAIGNS_LIVE = ['mcp:read', 'mcp:write', 'mcp:campaigns:live'];
     protected const EMAILS_LIVE    = ['mcp:read', 'mcp:write', 'mcp:emails:publish', 'mcp:emails:delete'];
 
+    /** The answer of a user who ticks the box of a form and sends it. */
+    protected const CONFIRMATION = ['action' => 'accept', 'content' => ['confirm' => true]];
+
     /** Installs Mautic before the first test of the run. */
     public static function setUpBeforeClass(): void
     {
@@ -126,6 +129,48 @@ abstract class FunctionalTestCase extends TestCase
     protected static function createEmailDraft(array $settings): int
     {
         return self::mcp(self::WRITE)->data('create_email_draft', $settings + ['subject' => 'x', 'html' => '<p>x</p>', 'topic' => ''])['id'];
+    }
+
+    /**
+     * Creates a segment email draft with an unsubscribe link through MCP.
+     *
+     * @param string $name      its name
+     * @param int    $segmentId its segment
+     *
+     * @return int its ID
+     */
+    protected static function createSegmentEmail(string $name, int $segmentId): int
+    {
+        return self::createEmailDraft([
+            'name' => $name, 'type' => 'segment', 'segmentIds' => [$segmentId],
+            'html' => '<html><body><p>Hallo</p><a href="{unsubscribe_url}">Abmelden</a></body></html>',
+        ]);
+    }
+
+    /**
+     * Calls publish_email and answers its form.
+     *
+     * @param array<string, mixed> $arguments the arguments of the call
+     * @param array<string, mixed> $answer    the answer to the form
+     *
+     * @return array<string, mixed> the data the tool returns after the answer
+     */
+    protected static function publishEmail(array $arguments, array $answer = self::CONFIRMATION): array
+    {
+        return self::mcp(self::EMAILS_LIVE)->callWithForms('publish_email', $arguments, self::answers($arguments, $answer))->data();
+    }
+
+    /**
+     * Calls publish_email and returns the answers for a second call.
+     *
+     * @param array<string, mixed> $arguments the arguments of the call
+     * @param array<string, mixed> $answer    the answer to its form
+     *
+     * @return array<string, array<string, mixed>> the answer by the name of the form
+     */
+    protected static function answers(array $arguments, array $answer = self::CONFIRMATION): array
+    {
+        return array_map(static fn (): array => $answer, self::mcp(self::EMAILS_LIVE)->callWithForms('publish_email', $arguments)->forms());
     }
 
     /**

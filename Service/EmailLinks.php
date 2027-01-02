@@ -15,7 +15,7 @@ use MauticPlugin\GrapesJsBuilderBundle\Entity\GrapesJsBuilder;
 class EmailLinks
 {
     /** The address of any element with a link, such as <a>, <mj-button> or Outlook's <v:roundrect>, but not of a file to load. */
-    private const HREF_PATTERN = '~(?<start><(?!(?:link|base|mj-font)\b)[a-z][^\s>]*\s(?:[^>"\']|"[^"]*"|\'[^\']*\')*?(?<=[\s"\'])href\s*=\s*)(?<value>"[^"]*"|\'[^\']*\')~i';
+    private const HREF_PATTERN = '~(?<start><(?!(?:link|base|mj-font)\b)[a-z][^\s>]*\s(?:[^>"\']|"[^"]*"|\'[^\']*\')*?(?<=[\s"\'])href\s*=\s*)(?<value>"[^"]*"|\'[^\']*\'|[^\s"\'>][^\s>]*)~i';
 
     private const NEW_URL_PATTERN = '#^(https://[^\s"<>]+|mailto:[^\s"<>]+|\{[a-z_]+(=[^}]*)?\})$#i';
 
@@ -112,7 +112,7 @@ class EmailLinks
             self::HREF_PATTERN,
             function (array $match) use ($newUrls): string {
                 $newUrl = $newUrls[$this->url($match['value'])] ?? null;
-                $quote  = $match['value'][0];
+                $quote  = "'" === $match['value'][0] ? "'" : '"';
 
                 return null === $newUrl ? $match[0] : $match['start'].$quote.htmlspecialchars($newUrl, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').$quote;
             },
@@ -133,7 +133,7 @@ class EmailLinks
         $urls = implode('|', array_map(fn (string $url): string => preg_quote($url, '~'), array_keys($newUrls)));
 
         return preg_replace_callback(
-            '~(?<![^\s<("\'\[])(?:'.$urls.')(?=[.,;:!?]?(?:[\s>)"\'\]]|$))~',
+            '~(?<![\w/.?&=#%+@-])(?:'.$urls.')(?=[.,;:!?]*(?:[\s<>)"\'\]]|$))~',
             fn (array $match): string => $newUrls[$match[0]],
             $text
         ) ?? throw new \RuntimeException(preg_last_error_msg());
@@ -142,13 +142,15 @@ class EmailLinks
     /**
      * Returns the address in an attribute.
      *
-     * @param string $value the value of the attribute with its quotes
+     * @param string $value the value of the attribute, with its quotes if it has them
      *
      * @return string the address
      */
     private function url(string $value): string
     {
-        return trim(html_entity_decode(substr($value, 1, -1), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        $url = in_array($value[0], ['"', "'"], true) ? substr($value, 1, -1) : $value;
+
+        return trim(html_entity_decode($url, ENT_QUOTES | ENT_HTML5, 'UTF-8'));
     }
 
     /**

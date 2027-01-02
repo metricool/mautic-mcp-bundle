@@ -15,7 +15,7 @@ final class EmailLinkTest extends FunctionalTestCase
     private const NEW_URL    = 'https://example.org/offer?plan=free&utm_source=mail';
     private const BROKEN_URL = 'app.example.com';
     private const LONGER_URL = 'https://example.com/plans?plan=pro&utm_source=mail&lang=es';
-    private const PLAIN_TEXT = "Plans: %1\$s.\nIn Spanish: https://example.com/plans?plan=pro&utm_source=mail&lang=es\nApp (%2\$s), help: https://app.example.com";
+    private const PLAIN_TEXT = "Plans: %1\$s.\nPrices:%1\$s...\nIn Spanish: https://example.com/plans?plan=pro&utm_source=mail&lang=es\nShare: https://example.org/?url=https://example.com/plans?plan=pro&utm_source=mail\nApp (%2\$s), help: https://app.example.com";
     private const HTML       = <<<'HTML'
         <html><head><link href="https://example.com/plans?plan=pro&utm_source=mail" rel="stylesheet"></head><body>
         <p>https://example.com/plans?plan=pro&utm_source=mail</p>
@@ -58,6 +58,21 @@ final class EmailLinkTest extends FunctionalTestCase
             'plain_text'  => sprintf(self::PLAIN_TEXT, self::NEW_URL, 'https://app.example.com'),
             'template'    => 'blank',
         ]], self::mautic()->rows('SELECT custom_html, plain_text, template FROM emails WHERE id = ?', $emailId));
+    }
+
+    /** Links without quotes around their address are listed and change too. */
+    public function testLinksWithoutQuotesChange(): void
+    {
+        $emailId = self::createEmailDraft([
+            'name' => 'Without quotes',
+            'html' => '<a href=https://example.com/?a=b>A</a> <a target=_blank href=https://example.com/?a=b class=x>B</a> <a href="https://example.com/?a=b">C</a>',
+        ]);
+        $links   = self::mcp(self::WRITE)->data('get_email', ['id' => $emailId])['links'];
+
+        self::replaceLinks($emailId, ['https://example.com/?a=b' => 'https://example.org/']);
+
+        self::assertSame([['url' => 'https://example.com/?a=b', 'texts' => ['A', 'B', 'C']]], $links);
+        self::assertSame('<a href="https://example.org/">A</a> <a target=_blank href="https://example.org/" class=x>B</a> <a href="https://example.org/">C</a>', self::email($emailId)['customHtml']);
     }
 
     /** Two links can swap their addresses in one call. */

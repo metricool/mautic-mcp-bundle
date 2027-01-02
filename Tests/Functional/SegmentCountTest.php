@@ -56,7 +56,7 @@ final class SegmentCountTest extends FunctionalTestCase
         self::assertSame([['id' => $segmentId, 'name' => 'Changed', 'contacts' => 2]], $effects['segments']);
     }
 
-    /** The number stays exact after changes that Mautic's segment job does not act on: a new name, an unpublished segment, no filters. */
+    /** The number stays exact after changes that Mautic's segment job does not act on: a new name, no filters. */
     public function testChangesWithoutSegmentJob(): void
     {
         $segmentId = self::createCitySegment('Old name', 'Kiel');
@@ -65,13 +65,25 @@ final class SegmentCountTest extends FunctionalTestCase
 
         self::mcp(self::CONTACTS_WRITE)->data('update_segment', ['id' => $segmentId, 'name' => 'New name']);
         $renamedCount = self::effects($emailId)['recipients'];
-        self::mcp(self::CONTACTS_WRITE)->data('update_segment', ['id' => $segmentId, 'filters' => self::cityFilters('Hamburg')]);
-        self::mautic()->execute('UPDATE lead_lists SET is_published = 0 WHERE id = ?', $segmentId);
-        $unpublishedCount = self::effects($emailId)['recipients'];
-        self::mautic()->execute('UPDATE lead_lists SET is_published = 1 WHERE id = ?', $segmentId);
         self::mcp(self::CONTACTS_WRITE)->data('update_segment', ['id' => $segmentId, 'filters' => []]);
 
-        self::assertSame([1, 1, 1], [$renamedCount, $unpublishedCount, self::effects($emailId)['recipients']]);
+        self::assertSame([1, 1], [$renamedCount, self::effects($emailId)['recipients']]);
+    }
+
+    /** New filters of an unpublished segment in the filters change nothing: the segment job does not fill it. */
+    public function testUnpublishedSegmentInFilters(): void
+    {
+        $baseId  = self::createCitySegment('Switched off', 'Kiel');
+        $topId   = self::createDynamicSegment('Uses it', [['field' => 'leadlist', 'operator' => 'in', 'value' => [$baseId]]]);
+        $emailId = self::createSegmentEmail('Through an unpublished segment', $topId);
+        self::fillSegment($topId);
+        self::mcp(self::CONTACTS_WRITE)->data('update_segment', ['id' => $baseId, 'filters' => self::cityFilters('Hamburg')]);
+        self::mautic()->execute('UPDATE lead_lists SET is_published = 0 WHERE id = ?', $baseId);
+
+        $recipientCount = self::effects($emailId)['recipients'];
+        self::fillSegment($topId);
+
+        self::assertSame([1, 1], [$recipientCount, self::effects($emailId)['recipients']]);
     }
 
     /** The count has the contacts somebody added by hand, and not the ones somebody removed by hand, like the segment job. */
@@ -179,6 +191,24 @@ final class SegmentCountTest extends FunctionalTestCase
         })->error();
 
         self::assertStringStartsWith(sprintf(self::START_ERROR, 'Changed meanwhile'), $error);
+        self::assertFalse(self::email($emailId)['isPublished']);
+    }
+
+    /** An email does not start now when a segment in the filters of its segment gets filters while the form is open. */
+    public function testSegmentInFiltersChangedWhileFormIsOpen(): void
+    {
+        $baseId  = self::createDynamicSegment('Without filters', []);
+        $topId   = self::createDynamicSegment('Uses it meanwhile', [['field' => 'leadlist', 'operator' => 'in', 'value' => [$baseId]]]);
+        $emailId = self::createSegmentEmail('Starts now through another segment', $topId);
+        self::fillSegment($topId);
+
+        $error = self::mcpWithForms()->callWithOpenForm('publish_email', ['id' => $emailId], static function () use ($baseId): array {
+            self::mcp(self::CONTACTS_WRITE)->data('update_segment', ['id' => $baseId, 'filters' => self::cityFilters('Hamburg')]);
+
+            return ['result' => self::CONFIRMATION];
+        })->error();
+
+        self::assertStringStartsWith(sprintf(self::START_ERROR, 'Uses it meanwhile'), $error);
         self::assertFalse(self::email($emailId)['isPublished']);
     }
 

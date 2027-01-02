@@ -15,6 +15,7 @@ use MauticPlugin\KopexaMcpBundle\Service\EmailTopics;
 use MauticPlugin\KopexaMcpBundle\Service\EmailLiveEffects;
 use MauticPlugin\KopexaMcpBundle\Service\McpUserContext;
 use MauticPlugin\KopexaMcpBundle\Service\SegmentMembers;
+use Symfony\Component\Validator\Validator\ValidatorInterface;
 
 /**
  * Publishing, unpublishing and deleting emails: the steps after a draft.
@@ -41,6 +42,7 @@ class EmailLifecycleTools
         private readonly SegmentMembers $segmentMembers,
         private readonly ConfirmationForm $form,
         private readonly CoreParametersHelper $parameters,
+        private readonly ValidatorInterface $validator,
     ) {
     }
 
@@ -88,6 +90,8 @@ class EmailLifecycleTools
             return ['message' => $publish ? 'Already published.' : 'Already unpublished.'] + $result;
         }
         if ($publish) {
+            $this->requirePublishedSegments($email);
+            $this->requireValidEmail($email, $start ?? $email->getPublishUp());
             $this->requireFilledSegments($email, $start ?? $email->getPublishUp());
         }
         if ($dryRun) {
@@ -108,6 +112,7 @@ class EmailLifecycleTools
             if ($formName !== $this->formName($email, $this->savedRevision($id), $start, $this->campaignsUsing($email))) {
                 throw new ToolCallException(self::OUTDATED_FORM);
             }
+            $this->requirePublishedSegments($email);
             $this->requireFilledSegments($email, $start ?? $email->getPublishUp());
         }
 
@@ -213,6 +218,52 @@ class EmailLifecycleTools
         }
         if ($email->getSendToDnc()) {
             throw new ToolCallException('The segment email also goes to people who unsubscribed ("Send to unsubscribed contacts" is on). Only a person can publish it, in Mautic.');
+        }
+    }
+
+    /**
+     * Rejects a segment email when one of its segments, or one it leaves out, is unpublished: Mautic does not update the
+     * contacts of such a segment. Checked before the form is shown and again after the answer, because a segment can
+     * change in between.
+     *
+     * @param Email $email the email
+     *
+     * @throws ToolCallException when the email needs another segment, or a person has to publish this one
+     */
+    private function requirePublishedSegments(Email $email): void
+    {
+        if ('list' !== $email->getEmailType()) {
+            return;
+        }
+        foreach ([...$email->getLists(), ...$email->getExcludedLists()] as $segment) {
+            if (!$this->segmentMembers->isPublished($segment)) {
+                throw new ToolCallException(sprintf('The segment "%s" of the email is not published, so Mautic does not update its contacts. Use another segment, or ask the user to publish it in Mautic.', $segment->getName()));
+            }
+        }
+    }
+
+    /**
+     * Rejects an email that Mautic's own email page would not save, for example one with a link without https://. Mautic
+     * checks this only in its page and its API, not when the model saves the email.
+     *
+     * @param Email                   $email     the email
+     * @param \DateTimeInterface|null $startDate its start date once it is published
+     *
+     * @throws ToolCallException when the email has to be corrected first
+     */
+    private function requireValidEmail(Email $email, ?\DateTimeInterface $startDate): void
+    {
+        $savedStart = $email->getPublishUp();
+        $email->setPublishUp($startDate);
+        $violations = $this->validator->validate($email);
+        $email->setPublishUp($savedStart);
+
+        $messages = [];
+        foreach ($violations as $violation) {
+            $messages[] = '- '.$violation->getMessage();
+        }
+        if ([] !== $messages) {
+            throw new ToolCallException("Mautic does not accept this email. Correct it first, with update_email or in Mautic:\n".implode("\n", array_unique($messages)));
         }
     }
 

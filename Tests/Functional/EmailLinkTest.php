@@ -15,7 +15,15 @@ final class EmailLinkTest extends FunctionalTestCase
     private const NEW_URL    = 'https://example.org/offer?plan=free&utm_source=mail';
     private const BROKEN_URL = 'app.example.com';
     private const LONGER_URL = 'https://example.com/plans?plan=pro&utm_source=mail&lang=es';
-    private const PLAIN_TEXT = "Plans: %1\$s.\nPrices:%1\$s...\nIn Spanish: https://example.com/plans?plan=pro&utm_source=mail&lang=es\nShare: https://example.org/?url=https://example.com/plans?plan=pro&utm_source=mail\nApp (%2\$s), help: https://app.example.com";
+    private const PLAIN_TEXT = <<<'TEXT'
+        Plans: %1$s.
+        Prices:%1$s...
+        In Spanish: https://example.com/plans?plan=pro&utm_source=mail&lang=es
+        Compare: https://example.org/?urls=https://example.org,https://example.com/plans?plan=pro&utm_source=mail
+        Share: www.example.org/?text=Look,https://example.com/plans?plan=pro&utm_source=mail
+        Forward: mailto:?body=Look,https://example.com/plans?plan=pro&utm_source=mail
+        App (%2$s), help: https://app.example.com, help@app.example.com, my-app.example.com
+        TEXT;
     private const HTML       = <<<'HTML'
         <html><head><link href="https://example.com/plans?plan=pro&utm_source=mail" rel="stylesheet"></head><body>
         <p>https://example.com/plans?plan=pro&utm_source=mail</p>

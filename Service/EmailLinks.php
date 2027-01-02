@@ -17,7 +17,10 @@ class EmailLinks
     /** The address of any element with a link, such as <a>, <mj-button> or Outlook's <v:roundrect>, but not of a file to load. */
     private const HREF_PATTERN = '~(?<start><(?!(?:link|base|mj-font)\b)[a-z][^\s>]*\s(?:[^>"\']|"[^"]*"|\'[^\']*\')*?(?<=[\s"\'])href\s*=\s*)(?<value>"[^"]*"|\'[^\']*\'|[^\s"\'>][^\s>]*)~i';
 
-    private const NEW_URL_PATTERN = '#^(https://[^\s"<>]+|mailto:[^\s"<>]+|\{[a-z_]+(=[^}]*)?\})$#i';
+    /** A whole address in plain text, with everything up to the next space, quote or closing bracket. */
+    private const TEXT_URL_PATTERN = '(?<![\w.-])(?:[A-Za-z][\w+.-]*+://|mailto:|[\w-]++\.[\w.-]++[/?])[^\s<>)"\'\]]++';
+
+    private const NEW_URL_PATTERN ='#^(https://[^\s"<>]+|mailto:[^\s"<>]+|\{[a-z_]+(=[^}]*)?\})$#i';
 
     public function __construct(private readonly EntityManagerInterface $em)
     {
@@ -121,7 +124,7 @@ class EmailLinks
     }
 
     /**
-     * Replaces addresses in plain text, but not where they are only the start or the end of a longer one.
+     * Replaces addresses in plain text, but not where they are only a part of a longer one.
      *
      * @param string                $text    the text
      * @param array<string, string> $newUrls the new address by the old one
@@ -133,7 +136,7 @@ class EmailLinks
         $urls = implode('|', array_map(fn (string $url): string => preg_quote($url, '~'), array_keys($newUrls)));
 
         return preg_replace_callback(
-            '~(?<![\w/.?&=#%+@-])(?:'.$urls.')(?=[.,;:!?]*(?:[\s<>)"\'\]]|$))~',
+            '~(?<![\w.@-])(?:'.$urls.')(?=[.,;:!?]*(?:[\s<>)"\'\]]|$))|'.self::TEXT_URL_PATTERN.'(*SKIP)(*FAIL)~',
             fn (array $match): string => $newUrls[$match[0]],
             $text
         ) ?? throw new \RuntimeException(preg_last_error_msg());

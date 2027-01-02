@@ -12,6 +12,9 @@ use PHPUnit\Framework\Attributes\TestWith;
  */
 final class EmailLifecycleTest extends FunctionalTestCase
 {
+    private const UNPUBLISHED_SEGMENT_ERROR = 'The segment "Switched off" of the email is not published, so Mautic does not update its contacts. Use another segment, or ask the user to publish it in Mautic.';
+    private const ACCESS_ERROR              = 'you do not have access to one of the lists';
+
     private static int $segmentId;
 
     /** Creates a segment with two contacts. */
@@ -52,6 +55,134 @@ final class EmailLifecycleTest extends FunctionalTestCase
         $id = self::createEmailDraft(['name' => 'No unsubscribe', 'type' => 'segment', 'segmentIds' => [self::$segmentId]]);
 
         self::assertStringStartsWith('The segment email has no unsubscribe link', self::mcp(self::EMAILS_LIVE)->error('publish_email', ['id' => $id]));
+        self::assertFalse(self::email($id)['isPublished']);
+    }
+
+    /**
+     * An email with broken links is not published. The answer names all of them, and they can be corrected.
+     *
+     * @param string $type the type of the email
+     */
+    #[TestWith(['segment'])]
+    #[TestWith(['template'])]
+    public function testBrokenLinksAreRejected(string $type): void
+    {
+        $id = self::createEmailDraft([
+            'name'       => 'Broken links',
+            'type'       => $type,
+            'segmentIds' => 'segment' === $type ? [self::$segmentId] : [],
+            'html'       => '<a href="app.example.com">Open</a> <a href="https://example.com">Home</a> <a href="www.example.com/plans">Plans</a> <a href="app.example.com">App</a> <a href="{unsubscribe_url}">Unsubscribe</a>',
+        ]);
+
+        $error = self::mcp(self::EMAILS_LIVE)->error('publish_email', ['id' => $id]);
+        self::mcp(self::WRITE)->data('update_email', ['id' => $id, 'replaceLinks' => [
+            ['from' => 'app.example.com', 'to' => 'https://app.example.com'],
+            ['from' => 'www.example.com/plans', 'to' => 'https://www.example.com/plans'],
+        ]]);
+
+        self::assertSame("Mautic does not accept this email. Correct it first, with update_email or in Mautic:\n- The email contains an invalid URL: app.example.com\n- The email contains an invalid URL: www.example.com/plans", $error);
+        self::assertSame('Published.', self::publishEmail(['id' => $id])['message']);
+    }
+
+    /** An email is not published with a start after its end, and a dry run changes neither of them. */
+    public function testStartAfterTheEndIsRejected(): void
+    {
+        $id = self::createSegmentEmail('Ends in 2030', self::$segmentId);
+        self::mautic()->execute("UPDATE emails SET continue_sending = 1, publish_up = '2029-01-01 08:00:00', publish_down = '2030-01-01 08:00:00' WHERE id = ?", $id);
+        $client = self::mcp(self::EMAILS_LIVE);
+
+        $error = $client->error('publish_email', ['id' => $id, 'publishUp' => '2031-01-01T09:00:00+01:00']);
+
+        self::assertStringEndsWith("\n- Please set the stop sending date to be after the start sending date.", $error);
+        self::assertTrue($client->data('publish_email', ['id' => $id, 'publishUp' => '2029-06-01T09:00:00+01:00', 'dryRun' => true])['dry_run']);
+        self::assertSame(['is_published' => 0, 'publish_up' => '2029-01-01 08:00:00'], self::publication($id));
+    }
+
+    /** A published email with a broken link stays published, and publishing it again only says so. */
+    public function testPublishedEmailIsNotCheckedAgain(): void
+    {
+        $id = self::createSegmentEmail('Published with a broken link', self::$segmentId);
+        self::publishEmail(['id' => $id, 'publishUp' => '2030-01-01T09:00:00+01:00']);
+        self::mautic()->execute('UPDATE emails SET custom_html = ? WHERE id = ?', '<a href="app.example.com">Open</a> {unsubscribe_text}', $id);
+
+        self::assertSame('Already published.', self::mcp(self::EMAILS_LIVE)->data('publish_email', ['id' => $id])['message']);
+    }
+
+    /** The answer names each address field that is wrong, also when Mautic has the same message for two of them. */
+    public function testWrongAddressesAreNamed(): void
+    {
+        $id = self::createSegmentEmail('Wrong addresses', self::$segmentId);
+        self::mautic()->execute("UPDATE emails SET from_address = 'sender', reply_to_address = 'reply', bcc_address = 'copy' WHERE id = ?", $id);
+
+        $error = self::mcp(self::EMAILS_LIVE)->error('publish_email', ['id' => $id]);
+
+        self::assertStringContainsString("\n- fromAddress: Provided value 'sender' is not an email address", $error);
+        self::assertStringEndsWith("\n- replyToAddress: A valid email is required.\n- bccAddress: A valid email is required.", $error);
+    }
+
+    /** An email is not published to a segment that the user may not see. */
+    public function testSegmentWithoutAccessIsRejected(): void
+    {
+        $segmentId = self::createSegment('Private');
+        $id        = self::createSegmentEmail('To a private segment', $segmentId);
+        $client    = self::mcpWithPublisherRole();
+        self::setVisibleToOthers($segmentId, false);
+
+        $error = $client->error('publish_email', ['id' => $id, 'dryRun' => true]);
+        self::setVisibleToOthers($segmentId, true);
+
+        self::assertStringContainsString(self::ACCESS_ERROR, $error);
+        self::assertSame('Dry run, nothing changed.', $client->data('publish_email', ['id' => $id, 'dryRun' => true])['message']);
+    }
+
+    /** An email is not published when the user loses access to its segment while the form is open. */
+    public function testSegmentAccessLostWhileFormIsOpen(): void
+    {
+        $segmentId = self::createSegment('Private meanwhile');
+        $id        = self::createSegmentEmail('To a segment made private meanwhile', $segmentId);
+
+        $error = self::mcpWithPublisherRole()->callWithOpenForm('publish_email', ['id' => $id], static function () use ($segmentId): array {
+            self::setVisibleToOthers($segmentId, false);
+
+            return ['result' => self::CONFIRMATION];
+        })->error();
+
+        self::assertStringContainsString(self::ACCESS_ERROR, $error);
+        self::assertFalse(self::email($id)['isPublished']);
+    }
+
+    /**
+     * An email is not published when one of its segments is unpublished, because Mautic does not update its contacts.
+     *
+     * @param bool $isExcluded true when the email leaves the segment out
+     */
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testUnpublishedSegmentIsRejected(bool $isExcluded): void
+    {
+        $unpublishedId = self::createSegment('Switched off');
+        $id            = self::createSegmentEmail('To a segment that is off', $isExcluded ? self::$segmentId : $unpublishedId);
+        if ($isExcluded) {
+            self::excludeSegment($id, $unpublishedId);
+        }
+        self::mautic()->execute('UPDATE lead_lists SET is_published = 0 WHERE id = ?', $unpublishedId);
+
+        self::assertSame(self::UNPUBLISHED_SEGMENT_ERROR, self::mcp(self::EMAILS_LIVE)->error('publish_email', ['id' => $id]));
+    }
+
+    /** An email is not published when its segment is unpublished while the form is open. */
+    public function testSegmentUnpublishedWhileFormIsOpen(): void
+    {
+        $segmentId = self::createSegment('Switched off');
+        $id        = self::createSegmentEmail('To a segment switched off meanwhile', $segmentId);
+
+        $error = self::mcpWithForms()->callWithOpenForm('publish_email', ['id' => $id, 'publishUp' => '2030-01-01T09:00:00+01:00'], static function () use ($segmentId): array {
+            self::mautic()->execute('UPDATE lead_lists SET is_published = 0 WHERE id = ?', $segmentId);
+
+            return ['result' => self::CONFIRMATION];
+        })->error();
+
+        self::assertSame(self::UNPUBLISHED_SEGMENT_ERROR, $error);
         self::assertFalse(self::email($id)['isPublished']);
     }
 
@@ -324,6 +455,32 @@ final class EmailLifecycleTest extends FunctionalTestCase
     private static function publication(int $id): array
     {
         return self::mautic()->rows('SELECT is_published, publish_up FROM emails WHERE id = ?', $id)[0];
+    }
+
+    /**
+     * Returns an MCP client that shows forms, of a user who may publish every email but sees only the segments of others
+     * that are visible to everybody.
+     *
+     * @return McpClient the client
+     */
+    private static function mcpWithPublisherRole(): McpClient
+    {
+        return self::mcpWithRole([
+            'kopexa_mcp:tools' => ['emails'],
+            'email:emails'     => ['viewown', 'viewother', 'publishown', 'publishother'],
+            'lead:lists'       => ['viewown'],
+        ], self::EMAILS_LIVE, ['elicitation' => new \stdClass()]);
+    }
+
+    /**
+     * Shows a segment to all users, or only to the one who created it.
+     *
+     * @param int  $segmentId the segment
+     * @param bool $isVisible true to show it to all users
+     */
+    private static function setVisibleToOthers(int $segmentId, bool $isVisible): void
+    {
+        self::mautic()->execute('UPDATE lead_lists SET is_global = ? WHERE id = ?', (int) $isVisible, $segmentId);
     }
 
     /**

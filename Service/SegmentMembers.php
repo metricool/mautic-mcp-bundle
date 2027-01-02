@@ -28,6 +28,19 @@ class SegmentMembers
     }
 
     /**
+     * Returns true when a segment is published, so Mautic updates its contacts. Reads it from the database again, because
+     * it can change while a form is open.
+     *
+     * @param LeadList $segment the segment
+     */
+    public function isPublished(LeadList $segment): bool
+    {
+        $this->em->refresh($segment);
+
+        return (bool) $segment->isPublished();
+    }
+
+    /**
      * Returns true when Mautic has filled a segment, and the segments its filters use, since their last change. Reads them
      * from the database again, because they can change while a form is open.
      *

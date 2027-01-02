@@ -70,14 +70,8 @@ class SegmentEffects
 
         $dependentIds = [];
         foreach ($rows as $row) {
-            foreach ($row['filters'] as $filter) {
-                if ('leadlist' !== ($filter['field'] ?? null)) {
-                    continue;
-                }
-                // Old filters have their value outside of "properties".
-                foreach ((array) ($filter['properties']['filter'] ?? $filter['filter'] ?? []) as $usedId) {
-                    $dependentIds[(int) $usedId][] = (int) $row['id'];
-                }
+            foreach ($this->filterSegmentIds($row['filters']) as $usedId) {
+                $dependentIds[$usedId][] = (int) $row['id'];
             }
         }
 
@@ -90,7 +84,48 @@ class SegmentEffects
     }
 
     /**
-     * Returns a text for the newest published email that goes to one of these segments or leaves one out.
+     * Returns the segments that the filters of a segment or of dynamic content use.
+     *
+     * @param array<mixed> $filters the filters
+     *
+     * @return list<int> the IDs
+     */
+    private function filterSegmentIds(array $filters): array
+    {
+        $segmentIds = [];
+        foreach ($filters as $filter) {
+            if ('leadlist' === ($filter['field'] ?? null)) {
+                // Old segment filters and dynamic content have the value outside of "properties".
+                $segmentIds = [...$segmentIds, ...array_values((array) ($filter['properties']['filter'] ?? $filter['filter'] ?? []))];
+            }
+        }
+
+        return array_map(intval(...), $segmentIds);
+    }
+
+    /**
+     * Returns the segments whose contacts get other content in an email. A rule for contacts in any segment or in none
+     * names no segment.
+     *
+     * @param array<mixed> $dynamicContent the dynamic content of the email
+     *
+     * @return list<int> the IDs
+     */
+    private function dynamicContentSegmentIds(array $dynamicContent): array
+    {
+        $segmentIds = [];
+        foreach ($dynamicContent as $slot) {
+            foreach ($slot['filters'] ?? [] as $variant) {
+                $segmentIds = [...$segmentIds, ...$this->filterSegmentIds($variant['filters'] ?? [])];
+            }
+        }
+
+        return $segmentIds;
+    }
+
+    /**
+     * Returns a text for a published email that goes to one of these segments, leaves one out, or has other content for
+     * its contacts.
      *
      * @param list<int> $segmentIds the segments
      *
@@ -104,7 +139,22 @@ class SegmentEffects
             Email::class
         ))->setParameter('segmentIds', $segmentIds)->setMaxResults(1)->getArrayResult();
 
-        return [] !== $emails ? $this->itemText('email', 'email:emails', $emails[0]) : null;
+        if ([] !== $emails) {
+            return $this->itemText('email', 'email:emails', $emails[0]);
+        }
+
+        $emails = $this->em->createQuery(sprintf(
+            "SELECT email.name, email.createdBy, email.dynamicContent FROM %s email
+             WHERE email.isPublished = true AND email.dynamicContent LIKE '%%leadlist%%' ORDER BY email.id DESC",
+            Email::class
+        ))->getArrayResult();
+        foreach ($emails as $email) {
+            if ([] !== array_intersect($segmentIds, $this->dynamicContentSegmentIds($email['dynamicContent']))) {
+                return $this->itemText('email', 'email:emails', $email);
+            }
+        }
+
+        return null;
     }
 
     /**

@@ -88,6 +88,27 @@ final class SegmentLockTest extends FunctionalTestCase
         self::assertStringContainsString('the published email "With an exclusion" uses', self::updateError($segmentId, ['name' => 'Changed']));
     }
 
+    /** A segment whose contacts get other content in an email changes until the email is published. */
+    public function testSegmentOfDynamicContentDoesNotChange(): void
+    {
+        $segmentId = self::createSegment('Gets other content');
+        $emailId   = self::createEmailDraft(['name' => 'With dynamic content']);
+        self::mautic()->api('PATCH', sprintf('emails/%d/edit', $emailId), ['dynamicContent' => [[
+            'tokenName' => 'Offer',
+            'content'   => 'For all',
+            'filters'   => [
+                ['content' => 'For Kiel', 'filters' => [self::dynamicContentFilter('city', 'text', '=', 'Kiel')]],
+                ['content' => 'For members', 'filters' => [self::dynamicContentFilter('leadlist', 'leadlist', 'in', [$segmentId])]],
+            ],
+        ]]]);
+
+        self::update($segmentId, ['name' => 'Changed']);
+        self::publish('emails', $emailId);
+
+        self::assertStringContainsString('the published email "With dynamic content" uses', self::updateError($segmentId, ['name' => 'Changed again']));
+        self::assertSame('Changed', self::savedSegment($segmentId)['name']);
+    }
+
     /** The segment whose contacts enter a campaign changes until the campaign is published. */
     public function testSegmentOfPublishedCampaignDoesNotChange(): void
     {
@@ -179,6 +200,21 @@ final class SegmentLockTest extends FunctionalTestCase
     private static function createDynamicSegment(string $name, array $filters): int
     {
         return self::mcp(self::CONTACTS_WRITE)->data('create_segment', ['name' => $name, 'filters' => $filters])['id'];
+    }
+
+    /**
+     * Returns a filter of dynamic content, as Mautic's email page saves it.
+     *
+     * @param string           $field    the contact field
+     * @param string           $type     its type
+     * @param string           $operator the operator
+     * @param string|list<int> $value    the value
+     *
+     * @return array<string, mixed> the filter
+     */
+    private static function dynamicContentFilter(string $field, string $type, string $operator, string|array $value): array
+    {
+        return ['glue' => 'and', 'field' => $field, 'object' => 'lead', 'type' => $type, 'operator' => $operator, 'filter' => $value, 'display' => ''];
     }
 
     /**

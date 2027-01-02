@@ -18,6 +18,7 @@ use Mcp\Capability\Attribute\Schema;
 use Mcp\Exception\ToolCallException;
 use Mcp\Server\RequestContext;
 use MauticPlugin\KopexaMcpBundle\Service\CampaignFlowBuilder;
+use MauticPlugin\KopexaMcpBundle\Service\EmailLinks;
 use MauticPlugin\KopexaMcpBundle\Service\EmailLiveEffects;
 use MauticPlugin\KopexaMcpBundle\Service\McpScopes;
 use MauticPlugin\KopexaMcpBundle\Service\McpUserContext;
@@ -54,6 +55,21 @@ const STEPS_SCHEMA = [
             'items'    => STEP_SCHEMA,
         ];
 
+const REPLACE_LINKS_SCHEMA = [
+    'type'     => 'array',
+    'minItems' => 1,
+    'maxItems' => 100,
+    'items'    => [
+        'type'                 => 'object',
+        'required'             => ['from', 'to'],
+        'additionalProperties' => false,
+        'properties'           => [
+            'from' => ['type' => 'string', 'description' => 'Address of a link of the email, exactly as get_email lists it in "links"'],
+            'to'   => ['type' => 'string', 'description' => 'New address: https, mailto or a Mautic token'],
+        ],
+    ],
+];
+
 /**
  * Write tools (scope mcp:write). Emails and new campaigns are created
  * unpublished; publishing and sending stay with a person in Mautic.
@@ -77,6 +93,7 @@ class WriteTools
         private readonly FakeContactHelper $fakeContact,
         private readonly EmailTopics $topics,
         private readonly EmailLiveEffects $liveEffects,
+        private readonly EmailLinks $links,
     ) {
     }
 
@@ -133,19 +150,20 @@ class WriteTools
     /**
      * Change an email: drafts, and published or already sent ones if this Mautic instance allows it. Omitted fields stay as they are; "" clears optional fields (topic, preheader, plainText, fromName, fromAddress, replyToAddress). Publishing is publish_email. On a LIVE email (published or sent), changes recipients get (content, sender, segments, a changed or removed topic) apply to its next sends at once and need the scope mcp:emails:publish: call with dryRun first, show the user live_effects and save only after they confirm. Renaming it or adding a topic to an email without one needs only mcp:write.
      *
-     * @param int            $id             Email ID
-     * @param string|null    $name           New internal name
-     * @param string|null    $subject        New subject line
-     * @param string|null    $html           New full HTML document (code mode; for brand-theme emails use update_email_layout)
-     * @param string|null    $plainText      New plain-text version
-     * @param string|null    $preheader      New preview text
-     * @param list<int>|null $segmentIds     Replace the segments (segment emails)
-     * @param string|null    $topic          New topic (name or ID, "" removes it), see list_email_topics
-     * @param string|null    $language       Language code, e.g. "de" or "en"
-     * @param string|null    $fromName       Sender name ("" = Mautic's default)
-     * @param string|null    $fromAddress    Sender address ("" = Mautic's default)
-     * @param string|null    $replyToAddress Reply-to address ("" = none)
-     * @param bool           $dryRun         Report what would change and live_effects, change nothing
+     * @param int                                        $id             Email ID
+     * @param string|null                                $name           New internal name
+     * @param string|null                                $subject        New subject line
+     * @param string|null                                $html           New full HTML document (code mode; for brand-theme emails use update_email_layout). To change only links, use replaceLinks
+     * @param string|null                                $plainText      New plain-text version
+     * @param string|null                                $preheader      New preview text
+     * @param list<int>|null                             $segmentIds     Replace the segments (segment emails)
+     * @param string|null                                $topic          New topic (name or ID, "" removes it), see list_email_topics
+     * @param string|null                                $language       Language code, e.g. "de" or "en"
+     * @param string|null                                $fromName       Sender name ("" = Mautic's default)
+     * @param string|null                                $fromAddress    Sender address ("" = Mautic's default)
+     * @param string|null                                $replyToAddress Reply-to address ("" = none)
+     * @param list<array{from: string, to: string}>|null $replaceLinks   Change the address of links, in the HTML and the plain text. Every link with the address "from" changes, and nothing else. Not together with html
+     * @param bool                                       $dryRun         Report what would change and live_effects, change nothing
      *
      * @return array<string, mixed>
      */
@@ -163,6 +181,7 @@ class WriteTools
         ?string $fromName = null,
         ?string $fromAddress = null,
         ?string $replyToAddress = null,
+        #[Schema(definition: ['anyOf' => [REPLACE_LINKS_SCHEMA, ['type' => 'null']]])] ?array $replaceLinks = null,
         bool $dryRun = false,
     ): array {
         $email = $this->emails->getEntity($id);
@@ -178,6 +197,9 @@ class WriteTools
         }
         if (null !== $name && '' === trim($name) || null !== $subject && '' === trim($subject) || null !== $html && '' === trim($html)) {
             throw new ToolCallException('name, subject and html cannot be empty.');
+        }
+        if (null !== $html && null !== $replaceLinks) {
+            throw new ToolCallException('Use html or replaceLinks, not both: the new html can have the new links.');
         }
 
         // Work out every change first, so a dry run and a refused change leave the email untouched.
@@ -206,6 +228,10 @@ class WriteTools
                 $value       = $optional($new);
                 $set[$field] = fn () => $setter($value);
             }
+        }
+        $newUrls = null === $replaceLinks ? [] : $this->links->newUrls($email, $replaceLinks);
+        if ([] !== $newUrls) {
+            $set['links'] = fn () => $this->links->replace($email, $newUrls);
         }
         if (null !== $language && '' !== trim($language) && trim($language) !== $email->getLanguage()) {
             $set['language'] = fn () => $email->setLanguage(trim($language));

@@ -17,6 +17,7 @@ use Mcp\Capability\Attribute\Schema;
 use Mcp\Exception\ToolCallException;
 use Mcp\Server\RequestContext;
 use MauticPlugin\KopexaMcpBundle\Service\CampaignFlowBuilder;
+use MauticPlugin\KopexaMcpBundle\Service\EmailLinks;
 use MauticPlugin\KopexaMcpBundle\Service\McpUserContext;
 use MauticPlugin\KopexaMcpBundle\Service\EmailTopics;
 
@@ -35,6 +36,7 @@ class ReadTools
         private readonly CoreParametersHelper $parameters,
         private readonly CampaignFlowBuilder $flow,
         private readonly EmailTopics $topics,
+        private readonly EmailLinks $links,
     ) {
     }
 
@@ -163,10 +165,10 @@ class ReadTools
     }
 
     /**
-     * Get one email including subject, preheader, sender, segments and HTML content.
+     * Get one email including subject, preheader, sender, segments, links and HTML content.
      *
      * @param int  $id          Email ID
-     * @param bool $includeHtml Include the full HTML (can be large)
+     * @param bool $includeHtml Include the full HTML (can be large). The links are listed without it too
      *
      * @return array<string, mixed>
      */
@@ -182,6 +184,7 @@ class ReadTools
             'theme'      => $email->getTemplate(),
             'topic'      => $email->getCategory()?->getTitle(),
             'segments'   => array_values(array_map(fn (LeadList $s): array => ['id' => $s->getId(), 'name' => $s->getName()], $email->getLists()->toArray())),
+            'links'      => $this->links->links($email),
             'plain_text' => $email->getPlainText(),
             'html'       => $includeHtml ? $email->getCustomHtml() : null,
         ];

@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace MauticPlugin\KopexaMcpBundle\Service;
 
-use Doctrine\DBAL\Connection;
+use Doctrine\ORM\EntityManagerInterface;
 use Mautic\CoreBundle\Model\AuditLogModel;
 use Mautic\LeadBundle\Entity\LeadList;
 use Mautic\LeadBundle\Model\ListModel;
@@ -23,12 +23,13 @@ class SegmentMembers
         private readonly ListModel $segments,
         private readonly ContactSegmentService $segmentService,
         private readonly AuditLogModel $auditLog,
-        private readonly Connection $connection,
+        private readonly EntityManagerInterface $em,
     ) {
     }
 
     /**
-     * Returns true when Mautic has filled a segment, and the segments its filters use, since their last change.
+     * Returns true when Mautic has filled a segment, and the segments its filters use, since their last change. Reads them
+     * from the database again, because they can change while a form is open.
      *
      * @param LeadList $segment the segment
      */
@@ -37,6 +38,7 @@ class SegmentMembers
         $uncheckedSegments = [$segment];
         $checkedIds        = [];
         while (null !== $current = array_pop($uncheckedSegments)) {
+            $this->em->refresh($current);
             if ($current->needsRebuild() || $this->hasNewFilters($current, min($segment->getLastBuiltDate(), $current->getLastBuiltDate()))) {
                 return false;
             }
@@ -85,7 +87,7 @@ class SegmentMembers
         $segmentId    = (int) $segment->getId();
         try {
             $matchingContacts = $this->segmentService->getNewLeadListLeadsQueryBuilder($segment, [], false);
-            $matchingCount    = $this->connection->fetchOne(
+            $matchingCount    = $this->em->getConnection()->fetchOne(
                 sprintf(
                     'SELECT COUNT(*) FROM (%s) matching WHERE NOT EXISTS (SELECT 1 FROM %s members WHERE members.leadlist_id = %d AND members.lead_id = matching.id AND (members.manually_added = 1 OR members.manually_removed = 1))',
                     $matchingContacts->getSQL(),
@@ -95,7 +97,7 @@ class SegmentMembers
                 $matchingContacts->getParameters(),
                 $matchingContacts->getParameterTypes()
             );
-            $addedByHandCount = $this->connection->fetchOne(
+            $addedByHandCount = $this->em->getConnection()->fetchOne(
                 sprintf('SELECT COUNT(*) FROM %s WHERE leadlist_id = ? AND manually_added = 1 AND manually_removed = 0', $membersTable),
                 [$segmentId]
             );

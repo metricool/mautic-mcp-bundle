@@ -49,6 +49,18 @@ abstract class FunctionalTestCase extends TestCase
     }
 
     /**
+     * Returns a client with a session that shows forms.
+     *
+     * @return McpClient the client of the administrator
+     */
+    protected static function mcpWithForms(): McpClient
+    {
+        $signIn = new SignIn(self::mautic(), MauticInstallation::ADMIN_USERNAME, MauticInstallation::ADMIN_PASSWORD);
+
+        return new McpClient(self::mautic()->http, self::mautic()->baseUrl, $signIn->accessToken(self::EMAILS_LIVE), ['elicitation' => new \stdClass()]);
+    }
+
+    /**
      * Creates a user with a new role and returns an MCP client of that user.
      *
      * @param array<string, list<string>> $permissions what the role allows, by Mautic permission

@@ -108,6 +108,7 @@ class EmailLifecycleTools
             if ($formName !== $this->formName($email, $this->savedRevision($id), $start, $this->campaignsUsing($email))) {
                 throw new ToolCallException(self::OUTDATED_FORM);
             }
+            $this->requireFilledSegments($email, $start ?? $email->getPublishUp());
         }
 
         $email->setIsPublished($publish);
@@ -217,7 +218,8 @@ class EmailLifecycleTools
 
     /**
      * Rejects a segment email that starts now while Mautic still has to fill one of its segments. People who join after
-     * the start do not get the email, and the ones in a segment it leaves out would get it.
+     * the start do not get the email, and the ones in a segment it leaves out would get it. Checked before the form is
+     * shown and again after the answer, because a segment can change in between.
      *
      * @param Email                   $email     the email
      * @param \DateTimeInterface|null $startDate its start date once it is published

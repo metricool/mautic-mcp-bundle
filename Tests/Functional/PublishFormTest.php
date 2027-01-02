@@ -399,16 +399,4 @@ final class PublishFormTest extends FunctionalTestCase
     {
         return [['key' => 'mail', 'type' => 'email.send', 'properties' => ['email' => $emailId, 'email_type' => 'marketing']]];
     }
-
-    /**
-     * Returns a client with a session that shows forms.
-     *
-     * @return McpClient the client of the administrator
-     */
-    private static function mcpWithForms(): McpClient
-    {
-        $signIn = new SignIn(self::mautic(), MauticInstallation::ADMIN_USERNAME, MauticInstallation::ADMIN_PASSWORD);
-
-        return new McpClient(self::mautic()->http, self::mautic()->baseUrl, $signIn->accessToken(self::EMAILS_LIVE), ['elicitation' => new \stdClass()]);
-    }
 }

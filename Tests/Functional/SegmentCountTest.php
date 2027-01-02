@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace MauticPlugin\KopexaMcpBundle\Tests\Functional;
 
+use PHPUnit\Framework\Attributes\DataProvider;
+
 /**
  * The number of people publish_email shows while Mautic's segment job still has to fill a new or changed segment.
  */
@@ -156,6 +158,38 @@ final class SegmentCountTest extends FunctionalTestCase
         $error = self::mcp(self::EMAILS_LIVE)->error('publish_email', ['id' => $emailId]);
 
         self::assertStringStartsWith(sprintf(self::START_ERROR, 'Empty exclusion'), $error);
+    }
+
+    /**
+     * An email does not start now when its segment gets other filters while the form is open.
+     *
+     * @param list<array<string, string>> $filters the filters of the segment before
+     */
+    #[DataProvider('filtersBefore')]
+    public function testFiltersChangedWhileFormIsOpen(array $filters): void
+    {
+        $segmentId = self::createDynamicSegment('Changed meanwhile', $filters);
+        $emailId   = self::createSegmentEmail('Starts now with a form', $segmentId);
+        self::fillSegment($segmentId);
+
+        $error = self::mcpWithForms()->callWithOpenForm('publish_email', ['id' => $emailId], static function () use ($segmentId): array {
+            self::mcp(self::CONTACTS_WRITE)->data('update_segment', ['id' => $segmentId, 'filters' => self::cityFilters('Hamburg')]);
+
+            return ['result' => self::CONFIRMATION];
+        })->error();
+
+        self::assertStringStartsWith(sprintf(self::START_ERROR, 'Changed meanwhile'), $error);
+        self::assertFalse(self::email($emailId)['isPublished']);
+    }
+
+    /**
+     * Returns the filters a segment has when the form opens.
+     *
+     * @return array<string, array{list<array<string, string>>}> the filters
+     */
+    public static function filtersBefore(): array
+    {
+        return ['other filters' => [self::cityFilters('Kiel')], 'no filters' => [[]]];
     }
 
     /**

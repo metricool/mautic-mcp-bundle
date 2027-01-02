@@ -70,6 +70,11 @@ after an update from a version without these boxes. An administrator gets all
 offered groups. For a user without `contacts`, the project tools leave companies
 out, and `send_test_email` fills an email only with sample data.
 
+A user without `contacts` also learns nothing about single contacts from
+segments and emails. Segments and pending recipients below 100 contacts show as
+"fewer than 100". A segment filter on a field that identifies a person, such as
+the email address, the name or the phone, can only check if the field is empty.
+
 Before `publish_email` publishes an email, the client shows the user a form with
 the start, the number of people and the segments or campaigns. The user answers
 it, not the model. If the email, its start or its campaigns change in the

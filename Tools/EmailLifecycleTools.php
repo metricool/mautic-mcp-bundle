@@ -11,6 +11,7 @@ use Mautic\LeadBundle\Entity\LeadList;
 use Mcp\Exception\ToolCallException;
 use Mcp\Server\RequestContext;
 use MauticPlugin\KopexaMcpBundle\Service\ConfirmationForm;
+use MauticPlugin\KopexaMcpBundle\Service\ContactPrivacy;
 use MauticPlugin\KopexaMcpBundle\Service\EmailTopics;
 use MauticPlugin\KopexaMcpBundle\Service\EmailLiveEffects;
 use MauticPlugin\KopexaMcpBundle\Service\McpUserContext;
@@ -43,6 +44,7 @@ class EmailLifecycleTools
         private readonly ConfirmationForm $form,
         private readonly CoreParametersHelper $parameters,
         private readonly ValidatorInterface $validator,
+        private readonly ContactPrivacy $privacy,
     ) {
     }
 
@@ -82,7 +84,7 @@ class EmailLifecycleTools
             'name'         => $email->getName(),
             'type'         => 'list' === $email->getEmailType() ? 'segment' : 'template',
             'published'    => (bool) $email->getIsPublished(),
-            'live_effects' => $this->effects($email, $campaigns, $publish, $start),
+            'live_effects' => $this->effects($context, $email, $campaigns, $publish, $start),
             'url'          => $this->url($email),
         ] + $this->topics->describe($email);
 
@@ -392,6 +394,7 @@ class EmailLifecycleTools
     /**
      * Returns what publishing an email does, or what taking it back does.
      *
+     * @param RequestContext                                      $context   the request
      * @param Email                                               $email     the email
      * @param list<array{id: int, name: string, published: bool}> $campaigns the campaigns with a step sending it
      * @param bool                                                $publish   true to publish it, false to take it back
@@ -399,7 +402,7 @@ class EmailLifecycleTools
      *
      * @return array<string, mixed> the live_effects
      */
-    private function effects(Email $email, array $campaigns, bool $publish, ?\DateTime $start): array
+    private function effects(RequestContext $context, Email $email, array $campaigns, bool $publish, ?\DateTime $start): array
     {
         if (!$publish) {
             return [
@@ -414,8 +417,8 @@ class EmailLifecycleTools
             $newMembersNote = $email->getContinueSending() ? ', and later to new segment members.' : '. People who join its segments after the start do not get it.';
             $when           = $startDate > new \DateTime() ? $startDate->format(DATE_ATOM) : 'with the next broadcast run (cron)';
             if (null !== $this->unfilledSegment($email)) {
-                $segments         = $this->segmentsWithContactCount($email->getLists());
-                $excludedSegments = $this->segmentsWithContactCount($email->getExcludedLists());
+                $segments         = $this->segmentsWithContactCount($context, $email->getLists());
+                $excludedSegments = $this->segmentsWithContactCount($context, $email->getExcludedLists());
 
                 return [
                     'sends'             => true,
@@ -431,14 +434,14 @@ class EmailLifecycleTools
                     ),
                 ];
             }
-            $recipientCount = $this->recipientCount($email, $startDate);
+            $recipientCount = $this->privacy->visibleCount($context, $this->recipientCount($email, $startDate));
 
             return [
                 'sends'      => true,
                 'recipients' => $recipientCount,
                 'segments'   => array_map(fn ($s): array => ['id' => (int) $s->getId(), 'name' => (string) $s->getName()], $email->getLists()->toArray()),
                 'when'       => $when,
-                'note'       => sprintf('Publishing SENDS this email to %d contact(s), except Do-Not-Contact and contacts who switched its topic off%s', $recipientCount, $newMembersNote),
+                'note'       => sprintf('Publishing SENDS this email to %s contact(s), except Do-Not-Contact and contacts who switched its topic off%s', $recipientCount, $newMembersNote),
             ];
         }
 
@@ -472,15 +475,16 @@ class EmailLifecycleTools
     /**
      * Returns segments with the number of their contacts, also for segments that Mautic still has to fill.
      *
+     * @param RequestContext     $context  the request
      * @param iterable<LeadList> $segments the segments
      *
-     * @return list<array{id: int, name: string, contacts: int|null}> null when Mautic cannot count the contacts
+     * @return list<array{id: int, name: string, contacts: int|string|null}> null when Mautic cannot count the contacts, a text when the user may not see the number
      */
-    private function segmentsWithContactCount(iterable $segments): array
+    private function segmentsWithContactCount(RequestContext $context, iterable $segments): array
     {
         $segmentsWithCount = [];
         foreach ($segments as $segment) {
-            $segmentsWithCount[] = ['id' => (int) $segment->getId(), 'name' => (string) $segment->getName(), 'contacts' => $this->segmentMembers->contactCount($segment)];
+            $segmentsWithCount[] = ['id' => (int) $segment->getId(), 'name' => (string) $segment->getName(), 'contacts' => $this->privacy->visibleCount($context, $this->segmentMembers->contactCount($segment))];
         }
 
         return $segmentsWithCount;
@@ -489,14 +493,14 @@ class EmailLifecycleTools
     /**
      * Returns the number of contacts of each segment as text for the user.
      *
-     * @param list<array{id: int, name: string, contacts: int|null}> $segments the segments
+     * @param list<array{id: int, name: string, contacts: int|string|null}> $segments the segments
      *
      * @return string the text
      */
     private function contactCountText(array $segments): string
     {
         return implode(' and ', array_map(
-            fn (array $segment): string => sprintf('%s contact(s) in "%s"', null === $segment['contacts'] ? 'an unknown number of' : 'about '.$segment['contacts'], $segment['name']),
+            fn (array $segment): string => sprintf('%s%s contact(s) in "%s"', is_int($segment['contacts']) ? 'about ' : '', $segment['contacts'] ?? 'an unknown number of', $segment['name']),
             $segments
         ));
     }

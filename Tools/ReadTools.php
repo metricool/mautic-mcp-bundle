@@ -17,6 +17,7 @@ use Mcp\Capability\Attribute\Schema;
 use Mcp\Exception\ToolCallException;
 use Mcp\Server\RequestContext;
 use MauticPlugin\KopexaMcpBundle\Service\CampaignFlowBuilder;
+use MauticPlugin\KopexaMcpBundle\Service\ContactPrivacy;
 use MauticPlugin\KopexaMcpBundle\Service\EmailLinks;
 use MauticPlugin\KopexaMcpBundle\Service\McpUserContext;
 use MauticPlugin\KopexaMcpBundle\Service\EmailTopics;
@@ -37,6 +38,7 @@ class ReadTools
         private readonly CampaignFlowBuilder $flow,
         private readonly EmailTopics $topics,
         private readonly EmailLinks $links,
+        private readonly ContactPrivacy $privacy,
     ) {
     }
 
@@ -145,7 +147,7 @@ class ReadTools
             'alias'       => $s->getAlias(),
             'description' => $s->getDescription(),
             'published'   => $s->isPublished(),
-            'contacts'    => (int) ($counts[$s->getId()] ?? 0),
+            'contacts'    => $this->privacy->visibleCount($context, (int) ($counts[$s->getId()] ?? 0)),
         ], $items)];
     }
 
@@ -222,7 +224,7 @@ class ReadTools
             'sent'      => $sent,
             'read'      => $read,
             'read_rate' => $sent > 0 ? round($read / $sent * 100, 1) : null,
-            'pending'   => 'list' === $email->getEmailType() ? (int) $this->emails->getPendingLeads($email, null, true) : null,
+            'pending'   => 'list' === $email->getEmailType() ? $this->privacy->visibleCount($context, (int) $this->emails->getPendingLeads($email, null, true)) : null,
             'links'     => $clicks,
         ];
     }

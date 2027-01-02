@@ -13,6 +13,7 @@ use Mautic\LeadBundle\Model\ListModel;
 use Mcp\Capability\Attribute\Schema;
 use Mcp\Exception\ToolCallException;
 use Mcp\Server\RequestContext;
+use MauticPlugin\KopexaMcpBundle\Service\ContactPrivacy;
 use MauticPlugin\KopexaMcpBundle\Service\McpUserContext;
 use MauticPlugin\KopexaMcpBundle\Service\SegmentEffects;
 use MauticPlugin\KopexaMcpBundle\Service\SegmentMembers;
@@ -55,6 +56,7 @@ class SegmentTools
         private readonly CoreParametersHelper $parameters,
         private readonly RequestStack $requests,
         private readonly EntityManagerInterface $em,
+        private readonly ContactPrivacy $privacy,
     ) {
     }
 
@@ -95,7 +97,7 @@ class SegmentTools
                     'object'    => $this->publicObject((string) $object),
                     'label'     => $label,
                     'type'      => $def['properties']['type'] ?? null,
-                    'operators' => array_values(array_unique(array_map('strval', array_values((array) ($def['operators'] ?? []))))),
+                    'operators' => $this->privacy->allowedOperators($context, (string) $object, (string) $field, array_values(array_unique(array_map('strval', array_values((array) ($def['operators'] ?? [])))))),
                     'choices'   => $this->choices($def),
                 ], fn ($v): bool => null !== $v && [] !== $v);
             }
@@ -127,19 +129,19 @@ class SegmentTools
             'description' => '' !== $description ? $description : 'Created via MCP.',
             'publicName'  => '' !== $publicName ? $publicName : $name,
             'isPublished' => true,
-            'filters'     => $this->mauticFilters($filters),
+            'filters'     => $this->mauticFilters($context, $filters),
         ]);
         if ($dryRun) {
-            return ['dry_run' => true, 'message' => 'Dry run, nothing saved: the filters are valid.', 'matching_contacts' => [] !== $filters ? $this->countUnsaved($segment) : null, 'filters' => $this->describe($segment)];
+            return ['dry_run' => true, 'message' => 'Dry run, nothing saved: the filters are valid.', 'matching_contacts' => [] !== $filters ? $this->privacy->visibleCount($context, $this->countUnsaved($segment)) : null, 'filters' => $this->describe($context, $segment)];
         }
 
         $this->segments->saveEntity($segment);
-        $matching = [] !== $filters ? $this->members->matchingContactCount($segment) : null;
+        $matching = [] !== $filters ? $this->privacy->visibleCount($context, $this->members->matchingContactCount($segment)) : null;
         $this->auth->audit('segment', (int) $segment->getId(), 'create', ['name' => $name, 'filters' => count($filters)]);
 
         return $this->result($segment, [] === $filters
             ? 'Static segment created. Add contacts with upsert_contacts or add_contacts_to_segment.'
-            : 'Dynamic segment created. Mautic fills it with its next segment run (cron), about '.$matching.' contact(s) match now.') + ['matching_contacts' => $matching];
+            : 'Dynamic segment created. Mautic fills it with its next segment run (cron), '.(is_int($matching) ? 'about ' : '').($matching ?? 'an unknown number of').' contact(s) match now.') + ['matching_contacts' => $matching];
     }
 
     /**
@@ -164,11 +166,11 @@ class SegmentTools
         $this->auth->requireEntityAccess($context, $segment, 'lead:lists', 'edit');
         $this->effects->requireEditable($segment);
         $this->segmentContext();
-        $before = $this->describe($segment);
+        $before = $this->describe($context, $segment);
 
         $data = array_filter(['name' => $name, 'description' => $description], fn ($v): bool => null !== $v);
         if (null !== $filters) {
-            $data['filters'] = $this->mauticFilters($filters);
+            $data['filters'] = $this->mauticFilters($context, $filters);
         }
         if ([] === $data) {
             throw new ToolCallException('Nothing to change.');
@@ -176,10 +178,10 @@ class SegmentTools
         $current = $this->segments->getRepository()->getLeadCount([$id]);
         $this->submit($segment, $data);
         $result  = [
-            'matching_contacts' => [] === $segment->getFilters() ? null : ($dryRun ? $this->countUnsaved($segment) : null),
-            'current_contacts'  => (int) (is_array($current) ? ($current[$id] ?? 0) : $current),
+            'matching_contacts' => $dryRun && [] !== $segment->getFilters() ? $this->privacy->visibleCount($context, $this->countUnsaved($segment)) : null,
+            'current_contacts'  => $this->privacy->visibleCount($context, (int) (is_array($current) ? ($current[$id] ?? 0) : $current)),
             'filters_before'    => $before,
-            'filters'           => $this->describe($segment),
+            'filters'           => $this->describe($context, $segment),
             'live_effects'      => $this->effects->forSegments([$segment]),
         ];
         if ($dryRun) {
@@ -190,7 +192,7 @@ class SegmentTools
 
         $this->segments->saveEntity($segment);
         if ([] !== $segment->getFilters()) {
-            $result['matching_contacts'] = $this->members->matchingContactCount($segment);
+            $result['matching_contacts'] = $this->privacy->visibleCount($context, $this->members->matchingContactCount($segment));
         }
         $this->auth->audit('segment', $id, 'update', ['fields' => array_keys($data)]);
 
@@ -200,11 +202,14 @@ class SegmentTools
     /**
      * MCP filter format -> Mautic's segment filter structure.
      *
-     * @param array<mixed> $filters
+     * @param RequestContext $context the request
+     * @param array<mixed>   $filters the filters in the MCP format
      *
-     * @return list<array<string, mixed>>
+     * @return list<array<string, mixed>> the filters as Mautic saves them
+     *
+     * @throws ToolCallException when a filter is wrong, or the user may not use it
      */
-    private function mauticFilters(array $filters): array
+    private function mauticFilters(RequestContext $context, array $filters): array
     {
         $choices = $this->segments->getChoiceFields();
         $out     = [];
@@ -226,6 +231,7 @@ class SegmentTools
             if (!in_array($operator, $operators, true)) {
                 throw new ToolCallException(sprintf('Filter %d (%s): operator "%s" is not allowed; use one of %s.', $i + 1, $field, $operator, implode(', ', $operators)));
             }
+            $this->privacy->requireAllowedFilter($context, (string) $object, $field, $operator);
             $type  = (string) ($def['properties']['type'] ?? 'text');
             $value = $f['value'] ?? null;
             if ('tags' === $type && null !== $value) {
@@ -317,8 +323,15 @@ class SegmentTools
         return (int) $tag->getId();
     }
 
-    /** @return list<array<string, mixed>> */
-    private function describe(LeadList $segment): array
+    /**
+     * Returns the filters of a segment in the MCP format, without the values the user may not see.
+     *
+     * @param RequestContext $context the request
+     * @param LeadList       $segment the segment
+     *
+     * @return list<array<string, mixed>> the filters
+     */
+    private function describe(RequestContext $context, LeadList $segment): array
     {
         $tags = null;
         $out  = [];
@@ -327,6 +340,9 @@ class SegmentTools
             if ('tags' === ($f['type'] ?? null) && is_array($value)) {
                 $tags ??= $this->leads->getTagRepository();
                 $value = array_values(array_filter(array_map(fn ($id): ?string => $tags->find((int) $id) instanceof Tag ? $tags->find((int) $id)->getTag() : null, $value)));
+            }
+            if (!in_array($value, [null, '', []], true) && $this->privacy->isHidden($context, (string) ($f['object'] ?? 'lead'), (string) ($f['field'] ?? ''))) {
+                $value = '(hidden: identifies a person)';
             }
             $out[] = array_filter([
                 'glue'     => $f['glue'] ?? 'and',

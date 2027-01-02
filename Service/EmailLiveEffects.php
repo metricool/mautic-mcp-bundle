@@ -31,6 +31,7 @@ class EmailLiveEffects
         private readonly Connection $connection,
         private readonly McpUserContext $auth,
         private readonly CoreParametersHelper $parameters,
+        private readonly ContactPrivacy $privacy,
     ) {
     }
 
@@ -89,15 +90,19 @@ class EmailLiveEffects
             ));
         }
 
-        return $this->effects($email, $live);
+        return $this->effects($context, $email, $live);
     }
 
     /**
-     * @param list<string> $fields
+     * Returns what a change of a live email does.
      *
-     * @return array<string, mixed>
+     * @param RequestContext $context the request
+     * @param Email          $email   the email
+     * @param list<string>   $fields  the changed fields that recipients notice
+     *
+     * @return array<string, mixed> the live_effects
      */
-    private function effects(Email $email, array $fields): array
+    private function effects(RequestContext $context, Email $email, array $fields): array
     {
         $sent      = (int) $email->getSentCount(true);
         $campaigns = $this->campaignsUsing($email);
@@ -114,11 +119,11 @@ class EmailLiveEffects
             return $out + ['note' => sprintf('Unpublished: nothing is sent now; the changes apply once it is published again. The %d contact(s) who got it keep their version.', $sent)];
         }
         if ('list' === $email->getEmailType()) {
-            $pending = (int) $this->emails->getPendingLeads($email, null, true);
+            $pending = $this->privacy->visibleCount($context, (int) $this->emails->getPendingLeads($email, null, true));
 
             return $out + [
                 'pending_recipients' => $pending,
-                'note'               => sprintf('Published segment email: %d contact(s) who have not got it yet receive the NEW version with the next broadcast run. The %d who got it keep theirs; its statistics now mix both versions.', $pending, $sent),
+                'note'               => sprintf('Published segment email: %s contact(s) who have not got it yet receive the NEW version with the next broadcast run. The %d who got it keep theirs; its statistics now mix both versions.', $pending, $sent),
             ];
         }
         $running = array_filter($campaigns, fn (array $c): bool => $c['published']);

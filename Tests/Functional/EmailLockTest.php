@@ -60,6 +60,7 @@ final class EmailLockTest extends FunctionalTestCase
             'subject'           => ['update_email', ['subject' => 'Changed']],
             'name'              => ['update_email', ['name' => 'Changed']],
             'dry run'           => ['update_email', ['subject' => 'Changed', 'dryRun' => true]],
+            'links'             => ['update_email', ['replaceLinks' => [['from' => 'https://example.com', 'to' => 'https://example.org']]]],
             'panels'            => ['update_email_layout', ['panels' => [['type' => 'article']]]],
             'panels in dry run' => ['update_email_layout', ['panels' => [['type' => 'article']], 'dryRun' => true]],
         ];

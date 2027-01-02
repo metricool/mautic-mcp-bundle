@@ -13,6 +13,7 @@ use PHPUnit\Framework\Attributes\TestWith;
 final class EmailLifecycleTest extends FunctionalTestCase
 {
     private const UNPUBLISHED_SEGMENT_ERROR = 'The segment "Switched off" of the email is not published, so Mautic does not update its contacts. Use another segment, or ask the user to publish it in Mautic.';
+    private const ACCESS_ERROR              = 'you do not have access to one of the lists';
 
     private static int $segmentId;
 
@@ -107,23 +108,47 @@ final class EmailLifecycleTest extends FunctionalTestCase
         self::assertSame('Already published.', self::mcp(self::EMAILS_LIVE)->data('publish_email', ['id' => $id])['message']);
     }
 
+    /** The answer names each address field that is wrong, also when Mautic has the same message for two of them. */
+    public function testWrongAddressesAreNamed(): void
+    {
+        $id = self::createSegmentEmail('Wrong addresses', self::$segmentId);
+        self::mautic()->execute("UPDATE emails SET from_address = 'sender', reply_to_address = 'reply', bcc_address = 'copy' WHERE id = ?", $id);
+
+        $error = self::mcp(self::EMAILS_LIVE)->error('publish_email', ['id' => $id]);
+
+        self::assertStringContainsString("\n- fromAddress: Provided value 'sender' is not an email address", $error);
+        self::assertStringEndsWith("\n- replyToAddress: A valid email is required.\n- bccAddress: A valid email is required.", $error);
+    }
+
     /** An email is not published to a segment that the user may not see. */
     public function testSegmentWithoutAccessIsRejected(): void
     {
-        $privateId = self::createSegment('Private');
-        $id        = self::createSegmentEmail('To a private segment', $privateId);
-        $client    = self::mcpWithRole([
-            'kopexa_mcp:tools' => ['emails'],
-            'email:emails'     => ['viewown', 'viewother', 'publishown', 'publishother'],
-            'lead:lists'       => ['viewown'],
-        ], self::EMAILS_LIVE);
-        self::mautic()->execute('UPDATE lead_lists SET is_global = 0 WHERE id = ?', $privateId);
+        $segmentId = self::createSegment('Private');
+        $id        = self::createSegmentEmail('To a private segment', $segmentId);
+        $client    = self::mcpWithPublisherRole();
+        self::setVisibleToOthers($segmentId, false);
 
         $error = $client->error('publish_email', ['id' => $id, 'dryRun' => true]);
-        self::mautic()->execute('UPDATE lead_lists SET is_global = 1 WHERE id = ?', $privateId);
+        self::setVisibleToOthers($segmentId, true);
 
-        self::assertStringContainsString('you do not have access to one of the lists', $error);
+        self::assertStringContainsString(self::ACCESS_ERROR, $error);
         self::assertSame('Dry run, nothing changed.', $client->data('publish_email', ['id' => $id, 'dryRun' => true])['message']);
+    }
+
+    /** An email is not published when the user loses access to its segment while the form is open. */
+    public function testSegmentAccessLostWhileFormIsOpen(): void
+    {
+        $segmentId = self::createSegment('Private meanwhile');
+        $id        = self::createSegmentEmail('To a segment made private meanwhile', $segmentId);
+
+        $error = self::mcpWithPublisherRole()->callWithOpenForm('publish_email', ['id' => $id], static function () use ($segmentId): array {
+            self::setVisibleToOthers($segmentId, false);
+
+            return ['result' => self::CONFIRMATION];
+        })->error();
+
+        self::assertStringContainsString(self::ACCESS_ERROR, $error);
+        self::assertFalse(self::email($id)['isPublished']);
     }
 
     /**
@@ -430,6 +455,32 @@ final class EmailLifecycleTest extends FunctionalTestCase
     private static function publication(int $id): array
     {
         return self::mautic()->rows('SELECT is_published, publish_up FROM emails WHERE id = ?', $id)[0];
+    }
+
+    /**
+     * Returns an MCP client that shows forms, of a user who may publish every email but sees only the segments of others
+     * that are visible to everybody.
+     *
+     * @return McpClient the client
+     */
+    private static function mcpWithPublisherRole(): McpClient
+    {
+        return self::mcpWithRole([
+            'kopexa_mcp:tools' => ['emails'],
+            'email:emails'     => ['viewown', 'viewother', 'publishown', 'publishother'],
+            'lead:lists'       => ['viewown'],
+        ], self::EMAILS_LIVE, ['elicitation' => new \stdClass()]);
+    }
+
+    /**
+     * Shows a segment to all users, or only to the one who created it.
+     *
+     * @param int  $segmentId the segment
+     * @param bool $isVisible true to show it to all users
+     */
+    private static function setVisibleToOthers(int $segmentId, bool $isVisible): void
+    {
+        self::mautic()->execute('UPDATE lead_lists SET is_global = ? WHERE id = ?', (int) $isVisible, $segmentId);
     }
 
     /**

@@ -90,9 +90,7 @@ class EmailLifecycleTools
             return ['message' => $publish ? 'Already published.' : 'Already unpublished.'] + $result;
         }
         if ($publish) {
-            $this->requirePublishedSegments($email);
-            $this->requireValidEmail($email, $start ?? $email->getPublishUp());
-            $this->requireFilledSegments($email, $start ?? $email->getPublishUp());
+            $this->requirePublishable($email, $start ?? $email->getPublishUp());
         }
         if ($dryRun) {
             return ['dry_run' => true, 'message' => 'Dry run, nothing changed.'] + $result;
@@ -112,8 +110,7 @@ class EmailLifecycleTools
             if ($formName !== $this->formName($email, $this->savedRevision($id), $start, $this->campaignsUsing($email))) {
                 throw new ToolCallException(self::OUTDATED_FORM);
             }
-            $this->requirePublishedSegments($email);
-            $this->requireFilledSegments($email, $start ?? $email->getPublishUp());
+            $this->requirePublishable($email, $start ?? $email->getPublishUp());
         }
 
         $email->setIsPublished($publish);
@@ -222,9 +219,24 @@ class EmailLifecycleTools
     }
 
     /**
+     * Rejects an email that cannot be published as it is now. Checked before the form is shown and again after the
+     * answer, because its segments, and which of them the user may use, can change in between.
+     *
+     * @param Email                   $email     the email
+     * @param \DateTimeInterface|null $startDate its start date once it is published
+     *
+     * @throws ToolCallException when the email, its segments or its start have to change first
+     */
+    private function requirePublishable(Email $email, ?\DateTimeInterface $startDate): void
+    {
+        $this->requirePublishedSegments($email);
+        $this->requireValidEmail($email, $startDate);
+        $this->requireFilledSegments($email, $startDate);
+    }
+
+    /**
      * Rejects a segment email when one of its segments, or one it leaves out, is unpublished: Mautic does not update the
-     * contacts of such a segment. Checked before the form is shown and again after the answer, because a segment can
-     * change in between.
+     * contacts of such a segment.
      *
      * @param Email $email the email
      *
@@ -244,7 +256,8 @@ class EmailLifecycleTools
 
     /**
      * Rejects an email that Mautic's own email page would not save, for example one with a link without https://. Mautic
-     * checks this only in its page and its API, not when the model saves the email.
+     * checks this only in its page and its API, not when the model saves the email. Its messages do not say which address
+     * field is wrong, so the name of the field is added.
      *
      * @param Email                   $email     the email
      * @param \DateTimeInterface|null $startDate its start date once it is published
@@ -260,7 +273,8 @@ class EmailLifecycleTools
 
         $messages = [];
         foreach ($violations as $violation) {
-            $messages[] = '- '.$violation->getMessage();
+            $field      = $violation->getPropertyPath();
+            $messages[] = '- '.(str_ends_with($field, 'Address') ? $field.': ' : '').$violation->getMessage();
         }
         if ([] !== $messages) {
             throw new ToolCallException("Mautic does not accept this email. Correct it first, with update_email or in Mautic:\n".implode("\n", array_unique($messages)));
@@ -269,8 +283,7 @@ class EmailLifecycleTools
 
     /**
      * Rejects a segment email that starts now while Mautic still has to fill one of its segments. People who join after
-     * the start do not get the email, and the ones in a segment it leaves out would get it. Checked before the form is
-     * shown and again after the answer, because a segment can change in between.
+     * the start do not get the email, and the ones in a segment it leaves out would get it.
      *
      * @param Email                   $email     the email
      * @param \DateTimeInterface|null $startDate its start date once it is published

@@ -63,12 +63,13 @@ abstract class FunctionalTestCase extends TestCase
     /**
      * Creates a user with a new role and returns an MCP client of that user.
      *
-     * @param array<string, list<string>> $permissions what the role allows, by Mautic permission
-     * @param list<string>                $scopes      the scopes the client has
+     * @param array<string, list<string>> $permissions  what the role allows, by Mautic permission
+     * @param list<string>                $scopes       the scopes the client has
+     * @param array<string, object>       $capabilities what the client can do in its session, such as showing forms ("elicitation")
      *
      * @return McpClient the client
      */
-    protected static function mcpWithRole(array $permissions, array $scopes): McpClient
+    protected static function mcpWithRole(array $permissions, array $scopes, array $capabilities = []): McpClient
     {
         $username = 'user-'.bin2hex(random_bytes(4));
         $password = 'Functional-Us3r-Passw0rd!';
@@ -81,7 +82,7 @@ abstract class FunctionalTestCase extends TestCase
             'plainPassword' => ['password' => $password, 'confirm' => $password],
         ]);
 
-        return new McpClient(self::mautic()->http, self::mautic()->baseUrl, (new SignIn(self::mautic(), $username, $password))->accessToken($scopes));
+        return new McpClient(self::mautic()->http, self::mautic()->baseUrl, (new SignIn(self::mautic(), $username, $password))->accessToken($scopes), $capabilities);
     }
 
     /**

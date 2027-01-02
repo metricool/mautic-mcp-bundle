@@ -77,6 +77,10 @@ meantime, the answer does not count and the user gets a new form. Clients that
 show no forms (MCP elicitation) publish nothing, and the user publishes the email
 in Mautic. Dates are in the time zone of the user.
 
+Mautic fills a new or changed segment with its next segment job. Until then, the
+form shows how many contacts match each segment of the email now, and the email
+cannot start at once.
+
 With the parameter `kopexa_mcp_publish_notice_minutes`, e.g. `30`, a segment
 email starts at least that many minutes after it is published, so there is time
 to take it back. The default is `0`, no such limit. A `publishUp` in the past is

@@ -109,6 +109,30 @@ abstract class FunctionalTestCase extends TestCase
     }
 
     /**
+     * Creates a segment with filters through MCP. Mautic has not filled it yet.
+     *
+     * @param string                     $name    its name
+     * @param list<array<string, mixed>> $filters its filters
+     *
+     * @return int its ID
+     */
+    protected static function createDynamicSegment(string $name, array $filters): int
+    {
+        return self::mcp(self::CONTACTS_WRITE)->data('create_segment', ['name' => $name, 'filters' => $filters])['id'];
+    }
+
+    /**
+     * Makes an email leave out the contacts of a segment.
+     *
+     * @param int $emailId   the email
+     * @param int $segmentId the segment
+     */
+    protected static function excludeSegment(int $emailId, int $segmentId): void
+    {
+        self::mautic()->execute('INSERT INTO email_list_excluded (email_id, leadlist_id) VALUES (?, ?)', $emailId, $segmentId);
+    }
+
+    /**
      * Adds a contact to a segment through Mautic's API.
      *
      * @param int $segmentId the segment

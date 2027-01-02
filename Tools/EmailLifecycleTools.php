@@ -7,12 +7,14 @@ namespace MauticPlugin\KopexaMcpBundle\Tools;
 use Mautic\CoreBundle\Helper\CoreParametersHelper;
 use Mautic\EmailBundle\Entity\Email;
 use Mautic\EmailBundle\Model\EmailModel;
+use Mautic\LeadBundle\Entity\LeadList;
 use Mcp\Exception\ToolCallException;
 use Mcp\Server\RequestContext;
 use MauticPlugin\KopexaMcpBundle\Service\ConfirmationForm;
 use MauticPlugin\KopexaMcpBundle\Service\EmailTopics;
 use MauticPlugin\KopexaMcpBundle\Service\EmailLiveEffects;
 use MauticPlugin\KopexaMcpBundle\Service\McpUserContext;
+use MauticPlugin\KopexaMcpBundle\Service\SegmentMembers;
 
 /**
  * Publishing, unpublishing and deleting emails: the steps after a draft.
@@ -36,6 +38,7 @@ class EmailLifecycleTools
         private readonly EmailModel $emails,
         private readonly EmailTopics $topics,
         private readonly EmailLiveEffects $liveEffects,
+        private readonly SegmentMembers $segmentMembers,
         private readonly ConfirmationForm $form,
         private readonly CoreParametersHelper $parameters,
     ) {
@@ -83,6 +86,9 @@ class EmailLifecycleTools
 
         if ($publish === (bool) $email->getIsPublished() && null === $start) {
             return ['message' => $publish ? 'Already published.' : 'Already unpublished.'] + $result;
+        }
+        if ($publish) {
+            $this->requireFilledSegments($email, $start ?? $email->getPublishUp());
         }
         if ($dryRun) {
             return ['dry_run' => true, 'message' => 'Dry run, nothing changed.'] + $result;
@@ -210,6 +216,26 @@ class EmailLifecycleTools
     }
 
     /**
+     * Rejects a segment email that starts now while Mautic still has to fill one of its segments. People who join after
+     * the start do not get the email, and the ones in a segment it leaves out would get it.
+     *
+     * @param Email                   $email     the email
+     * @param \DateTimeInterface|null $startDate its start date once it is published
+     *
+     * @throws ToolCallException when the email would go out before its segments are filled
+     */
+    private function requireFilledSegments(Email $email, ?\DateTimeInterface $startDate): void
+    {
+        if ('list' !== $email->getEmailType() || $startDate > new \DateTime()) {
+            return;
+        }
+        $segment = $this->unfilledSegment($email);
+        if (null !== $segment) {
+            throw new ToolCallException(sprintf('The email cannot start now: Mautic has not filled the segment "%s" since its last change. Set publishUp to a time after the next run of its segment job (cron).', $segment->getName()));
+        }
+    }
+
+    /**
      * Returns the name of the form. It is another one when the email, its start or the published campaigns that send it
      * change, so an answer counts only for what the user saw. The number of people is not part of it: a segment can grow
      * until the start.
@@ -319,14 +345,33 @@ class EmailLifecycleTools
         }
         if ('list' === $email->getEmailType()) {
             $startDate      = $start ?? $email->getPublishUp();
-            $recipientCount = $this->recipientCount($email, $startDate);
             $newMembersNote = $email->getContinueSending() ? ', and later to new segment members.' : '. People who join its segments after the start do not get it.';
+            $when           = $startDate > new \DateTime() ? $startDate->format(DATE_ATOM) : 'with the next broadcast run (cron)';
+            if (null !== $this->unfilledSegment($email)) {
+                $segments         = $this->segmentsWithContactCount($email->getLists());
+                $excludedSegments = $this->segmentsWithContactCount($email->getExcludedLists());
+
+                return [
+                    'sends'             => true,
+                    'recipients'        => null,
+                    'segments'          => $segments,
+                    'excluded_segments' => $excludedSegments,
+                    'when'              => $when,
+                    'note'              => sprintf(
+                        'Publishing SENDS this email to the contacts of its segments, except Do-Not-Contact and contacts who switched its topic off%s The numbers are estimates: %s%s. Mautic has not filled all these segments since their last change, and its segment job has to do so before the start.',
+                        $newMembersNote,
+                        $this->contactCountText($segments),
+                        [] !== $excludedSegments ? ', without '.$this->contactCountText($excludedSegments) : ''
+                    ),
+                ];
+            }
+            $recipientCount = $this->recipientCount($email, $startDate);
 
             return [
                 'sends'      => true,
                 'recipients' => $recipientCount,
                 'segments'   => array_map(fn ($s): array => ['id' => (int) $s->getId(), 'name' => (string) $s->getName()], $email->getLists()->toArray()),
-                'when'       => $startDate > new \DateTime() ? $startDate->format(DATE_ATOM) : 'with the next broadcast run (cron)',
+                'when'       => $when,
                 'note'       => sprintf('Publishing SENDS this email to %d contact(s), except Do-Not-Contact and contacts who switched its topic off%s', $recipientCount, $newMembersNote),
             ];
         }
@@ -338,6 +383,56 @@ class EmailLifecycleTools
                 ? 'Not used by any campaign: publishing alone sends nothing.'
                 : 'Published campaigns that use it send it to contacts reaching that step.',
         ];
+    }
+
+    /**
+     * Returns a segment of the email, or one it leaves out, that Mautic has not filled since its last change.
+     *
+     * @param Email $email the segment email
+     *
+     * @return LeadList|null the segment, or null when all of them are filled
+     */
+    private function unfilledSegment(Email $email): ?LeadList
+    {
+        foreach ([...$email->getLists(), ...$email->getExcludedLists()] as $segment) {
+            if (!$this->segmentMembers->isFilled($segment)) {
+                return $segment;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Returns segments with the number of their contacts, also for segments that Mautic still has to fill.
+     *
+     * @param iterable<LeadList> $segments the segments
+     *
+     * @return list<array{id: int, name: string, contacts: int|null}> null when Mautic cannot count the contacts
+     */
+    private function segmentsWithContactCount(iterable $segments): array
+    {
+        $segmentsWithCount = [];
+        foreach ($segments as $segment) {
+            $segmentsWithCount[] = ['id' => (int) $segment->getId(), 'name' => (string) $segment->getName(), 'contacts' => $this->segmentMembers->contactCount($segment)];
+        }
+
+        return $segmentsWithCount;
+    }
+
+    /**
+     * Returns the number of contacts of each segment as text for the user.
+     *
+     * @param list<array{id: int, name: string, contacts: int|null}> $segments the segments
+     *
+     * @return string the text
+     */
+    private function contactCountText(array $segments): string
+    {
+        return implode(' and ', array_map(
+            fn (array $segment): string => sprintf('%s contact(s) in "%s"', null === $segment['contacts'] ? 'an unknown number of' : 'about '.$segment['contacts'], $segment['name']),
+            $segments
+        ));
     }
 
     /**

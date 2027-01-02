@@ -82,7 +82,7 @@ final class SegmentLockTest extends FunctionalTestCase
     {
         $segmentId = self::createSegment('Left out');
         $emailId   = self::createSegmentEmail('With an exclusion', self::createSegment('Included'));
-        self::mautic()->execute('INSERT INTO email_list_excluded (email_id, leadlist_id) VALUES (?, ?)', $emailId, $segmentId);
+        self::excludeSegment($emailId, $segmentId);
         self::publish('emails', $emailId);
 
         self::assertStringContainsString('the published email "With an exclusion" uses', self::updateError($segmentId, ['name' => 'Changed']));
@@ -187,19 +187,6 @@ final class SegmentLockTest extends FunctionalTestCase
         self::update($segmentId, ['filters' => self::FILTERS]);
 
         self::assertStringContainsString('Kiel', self::savedSegment($segmentId)['filters']);
-    }
-
-    /**
-     * Creates a segment with filters through MCP.
-     *
-     * @param string                     $name    its name
-     * @param list<array<string, mixed>> $filters its filters
-     *
-     * @return int its ID
-     */
-    private static function createDynamicSegment(string $name, array $filters): int
-    {
-        return self::mcp(self::CONTACTS_WRITE)->data('create_segment', ['name' => $name, 'filters' => $filters])['id'];
     }
 
     /**

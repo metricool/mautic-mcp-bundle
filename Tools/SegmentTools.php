@@ -143,7 +143,7 @@ class SegmentTools
     }
 
     /**
-     * Change name, description or filters of a segment. New filters replace the old ones. Contacts that newly match can enter running campaigns that use the segment and receive its published segment emails: call with dryRun first and show the user live_effects and the matching count.
+     * Change name, description or filters of a segment. New filters replace the old ones. A segment that a published email or campaign uses changes only if this Mautic instance allows it. Contacts that newly match can enter running campaigns that use the segment and receive its published segment emails: call with dryRun first and show the user live_effects and the matching count.
      *
      * @param list<array<string, mixed>>|null $filters Replace the filters ([] = static segment)
      *
@@ -162,6 +162,7 @@ class SegmentTools
             throw new ToolCallException(sprintf('Segment %d not found.', $id));
         }
         $this->auth->requireEntityAccess($context, $segment, 'lead:lists', 'edit');
+        $this->effects->requireEditable($segment);
         $this->segmentContext();
         $before = $this->describe($segment);
 

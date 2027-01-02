@@ -70,7 +70,7 @@ class SegmentEffects
 
         $dependentIds = [];
         foreach ($rows as $row) {
-            foreach ($this->filterSegmentIds($row['filters']) as $usedId) {
+            foreach (SegmentMembers::filterSegmentIds($row['filters']) as $usedId) {
                 $dependentIds[$usedId][] = (int) $row['id'];
             }
         }
@@ -81,26 +81,6 @@ class SegmentEffects
         }
 
         return $segmentIds;
-    }
-
-    /**
-     * Returns the segments that the filters of a segment or of dynamic content use.
-     *
-     * @param array<mixed> $filters the filters
-     *
-     * @return list<int> the IDs
-     */
-    private function filterSegmentIds(array $filters): array
-    {
-        $segmentIds = [];
-        foreach ($filters as $filter) {
-            if ('leadlist' === ($filter['field'] ?? null)) {
-                // Old segment filters and dynamic content have the value outside of "properties".
-                $segmentIds = [...$segmentIds, ...array_values((array) ($filter['properties']['filter'] ?? $filter['filter'] ?? []))];
-            }
-        }
-
-        return array_map(intval(...), $segmentIds);
     }
 
     /**
@@ -116,7 +96,7 @@ class SegmentEffects
         $segmentIds = [];
         foreach ($dynamicContent as $slot) {
             foreach ($slot['filters'] ?? [] as $variant) {
-                $segmentIds = [...$segmentIds, ...$this->filterSegmentIds($variant['filters'] ?? [])];
+                $segmentIds = [...$segmentIds, ...SegmentMembers::filterSegmentIds($variant['filters'] ?? [])];
             }
         }
 

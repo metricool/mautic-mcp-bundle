@@ -49,6 +49,18 @@ abstract class FunctionalTestCase extends TestCase
     }
 
     /**
+     * Returns a client with a session that shows forms.
+     *
+     * @return McpClient the client of the administrator
+     */
+    protected static function mcpWithForms(): McpClient
+    {
+        $signIn = new SignIn(self::mautic(), MauticInstallation::ADMIN_USERNAME, MauticInstallation::ADMIN_PASSWORD);
+
+        return new McpClient(self::mautic()->http, self::mautic()->baseUrl, $signIn->accessToken(self::EMAILS_LIVE), ['elicitation' => new \stdClass()]);
+    }
+
+    /**
      * Creates a user with a new role and returns an MCP client of that user.
      *
      * @param array<string, list<string>> $permissions what the role allows, by Mautic permission
@@ -106,6 +118,30 @@ abstract class FunctionalTestCase extends TestCase
     protected static function createSegment(string $name): int
     {
         return self::mautic()->api('POST', 'segments/new', ['name' => $name, 'isPublished' => 1])['list']['id'];
+    }
+
+    /**
+     * Creates a segment with filters through MCP. Mautic has not filled it yet.
+     *
+     * @param string                     $name    its name
+     * @param list<array<string, mixed>> $filters its filters
+     *
+     * @return int its ID
+     */
+    protected static function createDynamicSegment(string $name, array $filters): int
+    {
+        return self::mcp(self::CONTACTS_WRITE)->data('create_segment', ['name' => $name, 'filters' => $filters])['id'];
+    }
+
+    /**
+     * Makes an email leave out the contacts of a segment.
+     *
+     * @param int $emailId   the email
+     * @param int $segmentId the segment
+     */
+    protected static function excludeSegment(int $emailId, int $segmentId): void
+    {
+        self::mautic()->execute('INSERT INTO email_list_excluded (email_id, leadlist_id) VALUES (?, ?)', $emailId, $segmentId);
     }
 
     /**

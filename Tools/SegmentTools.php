@@ -10,12 +10,12 @@ use Mautic\LeadBundle\Entity\LeadList;
 use Mautic\LeadBundle\Entity\Tag;
 use Mautic\LeadBundle\Model\LeadModel;
 use Mautic\LeadBundle\Model\ListModel;
-use Mautic\LeadBundle\Segment\ContactSegmentService;
 use Mcp\Capability\Attribute\Schema;
 use Mcp\Exception\ToolCallException;
 use Mcp\Server\RequestContext;
 use MauticPlugin\KopexaMcpBundle\Service\McpUserContext;
 use MauticPlugin\KopexaMcpBundle\Service\SegmentEffects;
+use MauticPlugin\KopexaMcpBundle\Service\SegmentMembers;
 use Symfony\Component\Form\FormFactoryInterface;
 use Symfony\Component\Form\FormInterface;
 use Symfony\Component\HttpFoundation\RequestStack;
@@ -49,7 +49,7 @@ class SegmentTools
         private readonly McpUserContext $auth,
         private readonly ListModel $segments,
         private readonly LeadModel $leads,
-        private readonly ContactSegmentService $segmentService,
+        private readonly SegmentMembers $members,
         private readonly FormFactoryInterface $formFactory,
         private readonly SegmentEffects $effects,
         private readonly CoreParametersHelper $parameters,
@@ -134,7 +134,7 @@ class SegmentTools
         }
 
         $this->segments->saveEntity($segment);
-        $matching = [] !== $filters ? $this->count($segment) : null;
+        $matching = [] !== $filters ? $this->members->matchingContactCount($segment) : null;
         $this->auth->audit('segment', (int) $segment->getId(), 'create', ['name' => $name, 'filters' => count($filters)]);
 
         return $this->result($segment, [] === $filters
@@ -190,7 +190,7 @@ class SegmentTools
 
         $this->segments->saveEntity($segment);
         if ([] !== $segment->getFilters()) {
-            $result['matching_contacts'] = $this->count($segment);
+            $result['matching_contacts'] = $this->members->matchingContactCount($segment);
         }
         $this->auth->audit('segment', $id, 'update', ['fields' => array_keys($data)]);
 
@@ -296,7 +296,7 @@ class SegmentTools
                 $this->segments->getRepository()->saveEntity($segment);
             }
 
-            return $this->count($segment);
+            return $this->members->matchingContactCount($segment);
         } catch (\Throwable) {
             return null;
         } finally {
@@ -304,18 +304,6 @@ class SegmentTools
             if ($this->em->contains($segment)) {
                 $this->em->detach($segment);
             }
-        }
-    }
-
-    private function count(LeadList $segment): ?int
-    {
-        try {
-            $result = $this->segmentService->getTotalLeadListLeadsCount($segment);
-            $row    = reset($result);
-
-            return is_array($row) ? (int) ($row['count'] ?? 0) : null;
-        } catch (\Throwable) {
-            return null;
         }
     }
 
